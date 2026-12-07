@@ -2,7 +2,7 @@
   "name": "pelican-servers",
   "displayName": "Pelican Servers (unofficial)",
   "description": "Edit Pelican Panel game server files as a VS Code workspace and use the server console in the terminal.",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "publisher": "JoanFo",
   "license": "AGPL-3.0-or-later",
   "private": true,
@@ -64,7 +64,7 @@
       {
         "view": "pelican.servers",
         "contents": "No servers are available to this account.\n[Refresh](command:pelican.refresh)",
-        "when": "pelican.signedIn"
+        "when": "pelican.signedIn && pelican.noServers"
       }
     ],
     "commands": [
@@ -394,6 +394,21 @@
           "maximum": 65535,
           "scope": "application",
           "description": "Port of the local MCP server for AI access. 0 picks a free port once and keeps it."
+        },
+        "pelican.crawlSkip": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "libraries",
+            "cache",
+            ".cache",
+            ".paper",
+            "versions",
+            "node_modules"
+          ],
+          "markdownDescription": "Folder names that are not read while something is walking the whole server folder. You can still open them by expanding them again."
         }
       }
     },

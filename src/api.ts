@@ -172,6 +172,11 @@ export class PelicanApi {
         return Date.now() < Math.max(this.pausedUntil, this.scarceUntil);
     }
 
+    /** While in the future, the panel has refused requests for being too many. */
+    get limitedUntil(): number {
+        return this.pausedUntil;
+    }
+
     async revokeKey(identifier: string): Promise<void> {
         await this.request('DELETE', `/account/api-keys/${encodeURIComponent(identifier)}`);
     }
@@ -184,7 +189,13 @@ export class PelicanApi {
     /** Own and subuser servers, plus the ones an admin role can reach (empty for everyone else). */
     async listServers(): Promise<ServerInfo[]> {
         const own = await this.serverPages({});
-        const admin = await this.serverPages({ type: 'admin-all' }).catch(() => []);
+        // A rate limit must not look like having no servers.
+        const admin = await this.serverPages({ type: 'admin-all' }).catch((error: ApiError) => {
+            if (error.status === 429) {
+                throw error;
+            }
+            return [];
+        });
         return [...new Map([...own, ...admin].map((server) => [server.uuid, server])).values()];
     }
 

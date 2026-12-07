@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { FileEntry, PelicanApi, plainText } from './api';
+import { Crawl, ListingBudget } from './crawl';
 import { transfer } from './transfer';
 import { withProgress } from './fileCommands';
 import { basename, FsError, normalizePath, ServerFileSystem } from './fsCore';
@@ -19,10 +20,13 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
     private readonly servers = new Map<string, ServerFileSystem>();
     /** Addresses VS Code has read, so Refresh can tell it to read them again. */
     private readonly seen = new Map<string, vscode.Uri>();
+    private readonly budgets = new WeakMap<PelicanApi, ListingBudget>();
+    private notified = false;
 
     constructor(
         private readonly panels: Panels,
         private readonly log: (message: string) => void = () => undefined,
+        private readonly report: (message: string) => void = log,
     ) {
         panels.onDidChange(() => this.servers.clear());
     }
@@ -167,10 +171,33 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
         const server = `${uri.authority.toLowerCase()}/${uuid}`;
         let fs = this.servers.get(server);
         if (!fs) {
-            fs = new ServerFileSystem(api, uuid, { downloading: (path) => this.log(`downloading ${server}${path}`) });
+            let budget = this.budgets.get(api);
+            if (!budget) {
+                budget = new ListingBudget({ busy: () => api.busy });
+                this.budgets.set(api, budget);
+            }
+            fs = new ServerFileSystem(api, uuid, {
+                budget,
+                skip: () => vscode.workspace.getConfiguration('pelican').get<string[]>('crawlSkip', []),
+                crawl: (crawl) => this.crawling(server, crawl),
+                downloading: (path) => this.log(`downloading ${server}${path}`),
+            });
             this.servers.set(server, fs);
         }
         return { fs, api, uuid, server, path: `/${rest.join('/')}` };
+    }
+
+    private crawling(server: string, { count, ms, samples }: Crawl): void {
+        this.report(
+            `Something is reading every folder of ${server}: ${count} folders in ${(ms / 1000).toFixed(1)}s, ` +
+                `for example ${samples.map((path) => plainText(path)).join(', ')}. Large folders are skipped until it stops.`,
+        );
+        if (!this.notified) {
+            this.notified = true;
+            void vscode.window.showInformationMessage(
+                'Pelican: an extension or feature is reading every folder of a server. Large folders are skipped for now to protect your rate limit; expand one again to load it. See the Pelican output.',
+            );
+        }
     }
 
     private async run<T>(uri: vscode.Uri, operation: (location: Location) => Promise<T>): Promise<T> {

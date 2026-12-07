@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ServerInfo } from './api';
 import { panelId, Panels } from './panels';
+import { ServerList } from './serverList';
 import { serverContext } from './servers';
 
 export interface PanelNode {
@@ -30,6 +31,8 @@ export class ServerTree implements vscode.TreeDataProvider<Node> {
     private nodes: ServerNode[] = [];
     /** Recently seen states, so a redrawn tree does not ask for every server again. */
     private readonly states = new Map<string, { state: string; at: number }>();
+
+    private readonly lists = new Map<string, ServerList>();
 
     constructor(private readonly panels: Panels) {
         panels.onDidChange(() => this.refresh());
@@ -91,10 +94,21 @@ export class ServerTree implements vscode.TreeDataProvider<Node> {
             if (!api) {
                 return [{ kind: 'message', text: 'No API key stored. Sign in again.' }];
             }
-            const nodes = (await api.listServers()).map(
+            let list = this.lists.get(url);
+            if (!list) {
+                list = new ServerList();
+                this.lists.set(url, list);
+            }
+            const { servers, message } = await list.load(api, () => this.refresh());
+            const nodes = servers.map(
                 (server): ServerNode => ({ kind: 'server', panel, server, state: this.states.get(`${panel}/${server.uuid}`)?.state }),
             );
             this.nodes.push(...nodes);
+            // The welcome text "no servers" is only true after the panel has said so.
+            void vscode.commands.executeCommand('setContext', 'pelican.noServers', !message && nodes.length === 0);
+            if (message) {
+                return [{ kind: 'message', text: message }, ...nodes];
+            }
             void this.loadStates(nodes);
             return nodes;
         } catch (error) {

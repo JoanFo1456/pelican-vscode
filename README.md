@@ -31,6 +31,12 @@ Your computer must be able to reach both the panel and the node (Wings) address 
 
 Wings only accepts console connections from the panel's address. Enter the same panel URL you use in the browser. If the console is refused, an administrator has to make sure that address is the one in the node's `remote` setting or is listed in its `allowed_origins`.
 
+## Rate limit
+
+The panel allows 256 requests a minute per user, shared with your browser. Some extensions read every folder of a workspace, so this extension limits folder listings and file opens to a burst of 30 and then one a second, newest first. Saves and commands are not held back.
+
+When many folders are read within seconds, folders named in `pelican.crawlSkip` and folders three or more levels deep are not read until it stops. Expanding such a folder again loads it. The **Pelican** output shows when this happens. VS Code does not tell an extension who is asking; to find the culprit use **Help: Start Extension Bisect**.
+
 ## AI access
 
 Off by default. **Pelican: Enable AI Access** lets AI tools work with your panels; **Pelican: Disable AI Access** turns it off. This extension shows no further permission prompts: your AI client's own permissions are the control, and what your API key may do is the limit. **Results, including file contents, go to your AI provider.**

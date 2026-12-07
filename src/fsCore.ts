@@ -1,6 +1,7 @@
 // File system logic, independent of the VS Code API so it can be tested.
 // Paths are absolute inside one server, for example "/plugins/config.yml".
 import { ApiError, FileEntry, PelicanApi } from './api';
+import { Crawl, CrawlGuard, Dropped, ListingBudget, Priority, Ticket } from './crawl';
 
 export type FsErrorCode = 'FileNotFound' | 'FileExists' | 'FileIsADirectory' | 'FileNotADirectory' | 'NoPermissions' | 'Unavailable';
 
@@ -24,7 +25,15 @@ export interface FsOptions {
     now?: () => number;
     /** Called for every file whose contents are fetched. */
     downloading?: (path: string) => void;
+    /** Shared by all servers of a panel. Without it nothing is held back. */
+    budget?: ListingBudget;
+    /** Folder names not read while a crawl is going on. */
+    skip?: () => string[];
+    crawl?: (crawl: Crawl) => void;
 }
+
+/** 'now' is for saves and other things the user asked for: never queued. */
+type Urgency = Priority | 'now';
 
 /** Matches the panel's default edit limit; larger files are uploaded to the node. */
 export const PANEL_WRITE_LIMIT = 4 * 1024 * 1024;
@@ -72,6 +81,7 @@ interface Listing {
     /** Both set once the answer has arrived. */
     at?: number;
     names?: Set<string>;
+    ticket?: Ticket<FileEntry[]>;
 }
 
 export class ServerFileSystem {
@@ -85,6 +95,8 @@ export class ServerFileSystem {
     private copyQueue: Promise<unknown> = Promise.resolve();
     private readonly cacheMs: number;
     private readonly now: () => number;
+    private readonly budget?: ListingBudget;
+    private readonly guard: CrawlGuard;
 
     constructor(
         private readonly api: FilesApi,
@@ -94,6 +106,8 @@ export class ServerFileSystem {
         this.cacheMs = options.cacheMs ?? 15_000;
         this.downloading = options.downloading ?? (() => undefined);
         this.now = options.now ?? Date.now;
+        this.budget = options.budget;
+        this.guard = new CrawlGuard(options.skip ?? (() => []), options.crawl ?? (() => undefined));
     }
 
     clearCache(): void {
@@ -104,25 +118,31 @@ export class ServerFileSystem {
     }
 
     async stat(path: string): Promise<FileEntry> {
-        return this.wrap(() => this.require(normalizePath(path), true));
+        return this.wrap(() => this.require(normalizePath(path), 'browse'));
     }
 
     async readDirectory(path: string): Promise<FileEntry[]> {
         return this.wrap(async () => {
             const directory = normalizePath(path);
-            const entry = await this.require(directory, true);
+            const cached = this.cache.get(directory);
+            const known = cached && (cached.at === undefined || this.now() - cached.at < this.cacheMs);
+            if (this.budget && !known && this.guard.refuses(directory)) {
+                // An error, never an empty folder, so nothing false is shown or remembered.
+                throw new FsError('Unavailable', `${directory} was not read because something is reading every folder. Expand it again to load it.`);
+            }
+            const entry = await this.require(directory, 'browse');
             // A symlink may point at a directory; let the node decide.
             if (entry.isFile && !entry.isSymlink) {
                 throw new FsError('FileNotADirectory', `${directory} is not a directory.`);
             }
-            return this.list(directory);
+            return this.list(directory, 'browse');
         });
     }
 
     async readFile(path: string): Promise<Uint8Array> {
         return this.wrap(async () => {
             const file = normalizePath(path);
-            const entry = await this.require(file, true);
+            const entry = await this.require(file, 'open');
             if (!entry.isFile) {
                 throw new FsError('FileIsADirectory', `${file} is a directory.`);
             }
@@ -175,7 +195,7 @@ export class ServerFileSystem {
         return this.wrap(async () => {
             const target = this.notRoot(normalizePath(path));
             const entry = await this.require(target);
-            if (!entry.isFile && !options.recursive && (await this.list(target)).length > 0) {
+            if (!entry.isFile && !options.recursive && (await this.list(target, 'now')).length > 0) {
                 throw new FsError('NoPermissions', `${target} is not empty.`);
             }
             await this.mutate(() => this.api.deleteFiles(this.uuid, dirname(target), [basename(target)]));
@@ -278,12 +298,15 @@ export class ServerFileSystem {
         }
     }
 
-    private list(directory: string): Promise<FileEntry[]> {
+    private list(directory: string, urgency: Urgency): Promise<FileEntry[]> {
         const cached = this.cache.get(directory);
         if (cached && (cached.at === undefined || this.now() - cached.at < this.cacheMs)) {
+            cached.ticket?.promote(urgency);
             return cached.entries;
         }
-        const item: Listing = { entries: this.api.listFiles(this.uuid, directory) };
+        const fetch = () => this.api.listFiles(this.uuid, directory);
+        const ticket = urgency === 'now' ? undefined : this.budget?.run(urgency, fetch);
+        const item: Listing = { entries: ticket?.result ?? fetch(), ticket };
         this.cache.set(directory, item);
         item.entries.then(
             (entries) => {
@@ -304,8 +327,11 @@ export class ServerFileSystem {
         let content = this.downloads.get(file);
         if (!content) {
             const started = this.limited(() => {
-                this.downloading(file);
-                return this.api.downloadFile(this.uuid, file);
+                const fetch = () => {
+                    this.downloading(file);
+                    return this.api.downloadFile(this.uuid, file);
+                };
+                return this.budget?.run('open', fetch).result ?? fetch();
             });
             content = started;
             this.downloads.set(file, started);
@@ -356,24 +382,24 @@ export class ServerFileSystem {
     }
 
     /** There is no stat endpoint, so look the entry up in its parent's listing. */
-    private async lookup(path: string, reading = false): Promise<FileEntry | undefined> {
+    private async lookup(path: string, urgency: Urgency = 'now'): Promise<FileEntry | undefined> {
         if (path === '/') {
             return ROOT;
         }
         const directory = dirname(path);
-        const parent = await this.lookup(directory, reading);
+        const parent = await this.lookup(directory, urgency);
         if (!parent || (parent.isFile && !parent.isSymlink)) {
             return undefined;
         }
         const known = this.cache.get(directory);
-        if (reading && known?.names && !known.names.has(basename(path)) && this.now() - known.at! < ABSENT_MS) {
+        if (urgency !== 'now' && known?.names && !known.names.has(basename(path)) && this.now() - known.at! < ABSENT_MS) {
             return undefined;
         }
-        return (await this.list(directory)).find((e) => e.name === basename(path));
+        return (await this.list(directory, urgency)).find((e) => e.name === basename(path));
     }
 
-    private async require(path: string, reading = false): Promise<FileEntry> {
-        const entry = await this.lookup(path, reading);
+    private async require(path: string, urgency: Urgency = 'now'): Promise<FileEntry> {
+        const entry = await this.lookup(path, urgency);
         if (!entry) {
             throw new FsError('FileNotFound', `${path} does not exist.`);
         }
@@ -398,6 +424,9 @@ export class ServerFileSystem {
         try {
             return await operation();
         } catch (error) {
+            if (error instanceof Dropped) {
+                throw new FsError('Unavailable', error.message);
+            }
             if (error instanceof ApiError) {
                 const code = error.status === 401 || error.status === 403 ? 'NoPermissions' : error.status === 404 ? 'FileNotFound' : 'Unavailable';
                 throw new FsError(code, error.message);

@@ -23,7 +23,11 @@ export function activate(context: vscode.ExtensionContext): void {
     // Paths only. Visible at log level Debug ("Developer: Set Log Level"), to see what reads file contents.
     const log = vscode.window.createOutputChannel('Pelican', { log: true });
     context.subscriptions.push(log);
-    const files = new PelicanFileSystemProvider(panels, (message) => log.debug(message));
+    const files = new PelicanFileSystemProvider(
+        panels,
+        (message) => log.debug(message),
+        (message) => log.warn(message),
+    );
     const tree = new ServerTree(panels);
     const consoles = new Map<vscode.Terminal, ServerTarget>();
 

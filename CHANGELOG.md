@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.2
+
+- Something walking the whole server folder can no longer use up the panel rate limit: folder listings and file opens have their own budget, the newest request goes first, and large folders are skipped during a crawl (setting `pelican.crawlSkip`).
+- The sidebar says it is rate limited instead of claiming there are no servers.
+
+## 0.7.1
+
+- Administrators see every server they can access.
+
 ## 0.7.0
 
 - AI access (off by default): `search` and `execute` tools over a local MCP server and as VS Code language model tools.
