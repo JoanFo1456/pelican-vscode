@@ -1,20 +1,26 @@
+import { hostname } from 'node:os';
 import * as vscode from 'vscode';
-import { exchangeCode, isInsecureRemote, normalizePanelUrl, PelicanApi, PowerSignal } from './api';
+import { ApiError, deviceLabel, exchangeCode, isInsecureRemote, normalizePanelUrl, PelicanApi, plainText, PowerSignal } from './api';
 import { PelicanFileSystemProvider } from './fileSystemProvider';
 import { StateMonitor } from './monitor';
-import { handleOpenLink, parseOpenLink, PendingOpen, shouldResume } from './openLink';
+import { handleOpenLink, LinkTarget, parseOpenLink, PendingOpen, shouldResume } from './openLink';
 import { panelId, Panels } from './panels';
 import { preferredFirst, sameServer, serverContext, ServerRef, serverOfUri, ServerTarget, statusTarget } from './servers';
 import { openConsole } from './terminal';
 import { ServerNode, ServerTree } from './tree';
 
 const PENDING = 'pelican.pendingOpen';
+/** Identifiers (not secrets) of the keys that links created, by panel. */
+const LINK_KEYS = 'pelican.linkKeys';
 const SIGNALS: PowerSignal[] = ['start', 'restart', 'stop', 'kill'];
 const OPTIMISTIC: Record<PowerSignal, string> = { start: 'starting', restart: 'starting', stop: 'stopping', kill: 'stopping' };
 
 export function activate(context: vscode.ExtensionContext): void {
     const panels = new Panels(context);
-    const files = new PelicanFileSystemProvider(panels);
+    // Paths only. Visible at log level Debug ("Developer: Set Log Level"), to see what reads file contents.
+    const log = vscode.window.createOutputChannel('Pelican', { log: true });
+    context.subscriptions.push(log);
+    const files = new PelicanFileSystemProvider(panels, (message) => log.debug(message));
     const tree = new ServerTree(panels);
     const consoles = new Map<vscode.Terminal, ServerTarget>();
 
@@ -72,7 +78,13 @@ export function activate(context: vscode.ExtensionContext): void {
     };
 
     const monitor = new StateMonitor({
-        fetch: async (server) => (await apiFor(server)).serverState(server.uuid),
+        fetch: async (server) => {
+            const api = await apiFor(server);
+            if (api.busy) {
+                throw new ApiError('Rate limited.', 429, 30);
+            }
+            return api.serverState(server.uuid);
+        },
         changed: (server, state) => {
             tree.setState(server.panel, server.uuid, state);
             updateStatus();
@@ -154,7 +166,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const sendPower = async (signal: PowerSignal, target: ServerTarget, api: PelicanApi) => {
         if (signal === 'kill') {
             const answer = await vscode.window.showWarningMessage(
-                `Kill "${target.name}"? The process stops immediately and unsaved data may be lost.`,
+                `Kill "${plainText(target.name)}"? The process stops immediately and unsaved data may be lost.`,
                 { modal: true },
                 'Kill',
             );
@@ -166,10 +178,10 @@ export function activate(context: vscode.ExtensionContext): void {
             await api.power(target.uuid, signal);
         } catch (error) {
             tree.refresh();
-            throw new Error(`Could not ${signal} ${target.name}. ${(error as Error).message}`);
+            throw new Error(`Could not ${signal} ${plainText(target.name)}. ${(error as Error).message}`);
         }
         monitor.report(target, OPTIMISTIC[signal]);
-        void vscode.window.showInformationMessage(`Pelican: sent ${signal} to ${target.name}.`);
+        void vscode.window.showInformationMessage(`Pelican: sent ${signal} to ${plainText(target.name)}.`);
         // The panel caches resource usage for 20 seconds.
         const timer = setTimeout(() => tree.refresh(), 21_000);
         context.subscriptions.push({ dispose: () => clearTimeout(timer) });
@@ -198,21 +210,38 @@ export function activate(context: vscode.ExtensionContext): void {
         return picked?.target;
     };
 
-    const openFolder = async (target: ServerTarget, message?: string) => {
+    /** Opens the file, or shows the folder, that a link pointed at. */
+    const reveal = async (folder: vscode.Uri, target: LinkTarget) => {
+        const uri = vscode.Uri.joinPath(folder, ...target.path.split('/'));
+        try {
+            if (target.isFile) {
+                await vscode.window.showTextDocument(uri, { preview: false });
+            } else {
+                await vscode.commands.executeCommand('revealInExplorer', uri);
+            }
+        } catch (error) {
+            void vscode.window.showErrorMessage(`Pelican: could not open ${plainText(target.path)}. ${plainText((error as Error).message, 200)}`);
+        }
+    };
+
+    const openFolder = async (target: ServerTarget, message?: string, link?: LinkTarget) => {
         const uri = vscode.Uri.from({ scheme: 'pelican', authority: target.panel, path: `/${target.uuid}` });
         const folders = vscode.workspace.workspaceFolders ?? [];
         if (!folders.some((f) => f.uri.toString() === uri.toString())) {
             // Stored first: adding a folder can restart the extension before anything else runs.
-            const pending: PendingOpen = { uri: uri.toString(), at: Date.now(), message };
+            const pending: PendingOpen = { uri: uri.toString(), at: Date.now(), message, target: link };
             await context.globalState.update(PENDING, pending);
             if (!vscode.workspace.updateWorkspaceFolders(folders.length, 0, { uri, name: target.name })) {
                 await context.globalState.update(PENDING, undefined);
                 throw new Error('VS Code could not add the workspace folder.');
             }
         }
-        void vscode.commands.executeCommand('workbench.view.explorer');
+        await vscode.commands.executeCommand('workbench.view.explorer');
         if (message) {
             void vscode.window.showInformationMessage(message);
+        }
+        if (link) {
+            await reveal(uri, link);
         }
     };
 
@@ -224,6 +253,9 @@ export function activate(context: vscode.ExtensionContext): void {
             void vscode.commands.executeCommand('workbench.view.explorer');
             if (pending.message) {
                 void vscode.window.showInformationMessage(pending.message);
+            }
+            if (pending.target) {
+                void reveal(vscode.Uri.parse(pending.uri), pending.target);
             }
         }
     };
@@ -243,9 +275,23 @@ export function activate(context: vscode.ExtensionContext): void {
                     );
                     return answer === 'Sign In';
                 },
-                exchange: ({ panelUrl, server, code }) => exchangeCode(panelUrl, server, code),
-                save: (panelUrl, apiKey) => panels.add(panelUrl, apiKey),
-                open: (panel, server, message) => openFolder({ panel, uuid: server.uuid, name: server.name }, message),
+                exchange: ({ panelUrl, server, code }) => exchangeCode(panelUrl, server, code, deviceLabel(hostname())),
+                connect: (panelUrl, apiKey) => new PelicanApi(panelUrl, apiKey),
+                confirmAccount: async (panelUrl, username, serverName) => {
+                    const answer = await vscode.window.showWarningMessage(
+                        `Sign in to ${new URL(panelUrl).host} as ${username} and open ${serverName}?`,
+                        { modal: true, detail: 'Continue only if this is your account.' },
+                        'Sign In',
+                    );
+                    return answer === 'Sign In';
+                },
+                linkKey: (panel) => context.globalState.get<Record<string, string>>(LINK_KEYS, {})[panel],
+                save: async (panelUrl, apiKey) => {
+                    await panels.add(panelUrl, apiKey);
+                    const keys = context.globalState.get<Record<string, string>>(LINK_KEYS, {});
+                    await context.globalState.update(LINK_KEYS, { ...keys, [panelId(panelUrl)]: apiKey.slice(0, 16) });
+                },
+                open: (panel, server, message, target) => openFolder({ panel, uuid: server.uuid, name: server.name }, message, target),
             });
         } catch (error) {
             void vscode.window.showErrorMessage(`Pelican: ${(error as Error).message}`);
@@ -311,7 +357,7 @@ export function activate(context: vscode.ExtensionContext): void {
                     ...SIGNALS.map((signal) => ({ label: signal[0]!.toUpperCase() + signal.slice(1), signal })),
                     { label: 'Open Console', signal: undefined },
                 ],
-                { title: `Power: ${target.name}` },
+                { title: `Power: ${plainText(target.name)}` },
             );
             if (!choice) {
                 return;

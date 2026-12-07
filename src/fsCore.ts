@@ -22,12 +22,22 @@ export type FilesApi = Pick<
 export interface FsOptions {
     cacheMs?: number;
     now?: () => number;
+    /** Called for every file whose contents are fetched. */
+    downloading?: (path: string) => void;
 }
 
 /** Matches the panel's default edit limit; larger files are uploaded to the node. */
 export const PANEL_WRITE_LIMIT = 4 * 1024 * 1024;
 /** VS Code holds whole files in memory, so refuse very large ones. */
 export const MAX_READ_SIZE = 100 * 1024 * 1024;
+
+/** "That name is not in this folder" stays true this long for reads: VS Code probes the same missing files over and over. */
+const ABSENT_MS = 60_000;
+
+/** Contents are kept while the listing shows the same time and size. */
+const MAX_CACHED_FILE = 1024 * 1024;
+const MAX_CACHED_TOTAL = 16 * 1024 * 1024;
+const MAX_DOWNLOADS = 4;
 
 const ROOT: FileEntry = { name: '', size: 0, isFile: false, isSymlink: false, created: 0, modified: 0 };
 
@@ -57,8 +67,21 @@ export function join(directory: string, name: string): string {
     return `${directory === '/' ? '' : directory}/${name}`;
 }
 
+interface Listing {
+    entries: Promise<FileEntry[]>;
+    /** Both set once the answer has arrived. */
+    at?: number;
+    names?: Set<string>;
+}
+
 export class ServerFileSystem {
-    private readonly cache = new Map<string, { expires: number; entries: Promise<FileEntry[]> }>();
+    private readonly cache = new Map<string, Listing>();
+    private readonly downloads = new Map<string, Promise<Uint8Array>>();
+    private readonly contents = new Map<string, { modified: number; size: number; data: Uint8Array }>();
+    private cachedBytes = 0;
+    private activeDownloads = 0;
+    private readonly queued: (() => void)[] = [];
+    private readonly downloading: (path: string) => void;
     private copyQueue: Promise<unknown> = Promise.resolve();
     private readonly cacheMs: number;
     private readonly now: () => number;
@@ -68,22 +91,26 @@ export class ServerFileSystem {
         private readonly uuid: string,
         options: FsOptions = {},
     ) {
-        this.cacheMs = options.cacheMs ?? 5000;
+        this.cacheMs = options.cacheMs ?? 15_000;
+        this.downloading = options.downloading ?? (() => undefined);
         this.now = options.now ?? Date.now;
     }
 
     clearCache(): void {
         this.cache.clear();
+        this.downloads.clear();
+        this.contents.clear();
+        this.cachedBytes = 0;
     }
 
     async stat(path: string): Promise<FileEntry> {
-        return this.wrap(() => this.require(normalizePath(path)));
+        return this.wrap(() => this.require(normalizePath(path), true));
     }
 
     async readDirectory(path: string): Promise<FileEntry[]> {
         return this.wrap(async () => {
             const directory = normalizePath(path);
-            const entry = await this.require(directory);
+            const entry = await this.require(directory, true);
             // A symlink may point at a directory; let the node decide.
             if (entry.isFile && !entry.isSymlink) {
                 throw new FsError('FileNotADirectory', `${directory} is not a directory.`);
@@ -95,14 +122,20 @@ export class ServerFileSystem {
     async readFile(path: string): Promise<Uint8Array> {
         return this.wrap(async () => {
             const file = normalizePath(path);
-            const entry = await this.require(file);
+            const entry = await this.require(file, true);
             if (!entry.isFile) {
                 throw new FsError('FileIsADirectory', `${file} is a directory.`);
             }
             if (entry.size > MAX_READ_SIZE) {
                 throw new FsError('Unavailable', `${file} is larger than 100 MiB. Use SFTP for this file.`);
             }
-            return this.api.downloadFile(this.uuid, file);
+            const kept = this.contents.get(file);
+            if (kept && kept.modified === entry.modified && kept.size === entry.size) {
+                return kept.data.slice();
+            }
+            const data = await this.download(file);
+            this.keep(file, entry, data);
+            return data.slice();
         });
     }
 
@@ -247,34 +280,100 @@ export class ServerFileSystem {
 
     private list(directory: string): Promise<FileEntry[]> {
         const cached = this.cache.get(directory);
-        if (cached && cached.expires > this.now()) {
+        if (cached && (cached.at === undefined || this.now() - cached.at < this.cacheMs)) {
             return cached.entries;
         }
-        const entries = this.api.listFiles(this.uuid, directory);
-        const item = { expires: this.now() + this.cacheMs, entries };
+        const item: Listing = { entries: this.api.listFiles(this.uuid, directory) };
         this.cache.set(directory, item);
-        entries.catch(() => {
-            if (this.cache.get(directory) === item) {
-                this.cache.delete(directory);
+        item.entries.then(
+            (entries) => {
+                item.at = this.now();
+                item.names = new Set(entries.map((e) => e.name));
+            },
+            () => {
+                if (this.cache.get(directory) === item) {
+                    this.cache.delete(directory);
+                }
+            },
+        );
+        return item.entries;
+    }
+
+    /** Simultaneous reads of one file share a download. */
+    private download(file: string): Promise<Uint8Array> {
+        let content = this.downloads.get(file);
+        if (!content) {
+            const started = this.limited(() => {
+                this.downloading(file);
+                return this.api.downloadFile(this.uuid, file);
+            });
+            content = started;
+            this.downloads.set(file, started);
+            const done = () => {
+                if (this.downloads.get(file) === started) {
+                    this.downloads.delete(file);
+                }
+            };
+            started.then(done, done);
+        }
+        return content;
+    }
+
+    private async limited<T>(operation: () => Promise<T>): Promise<T> {
+        if (this.activeDownloads >= MAX_DOWNLOADS) {
+            await new Promise<void>((resolve) => this.queued.push(resolve));
+        } else {
+            this.activeDownloads++;
+        }
+        try {
+            return await operation();
+        } finally {
+            const next = this.queued.shift();
+            if (next) {
+                next();
+            } else {
+                this.activeDownloads--;
             }
-        });
-        return entries;
+        }
+    }
+
+    private keep(file: string, entry: FileEntry, data: Uint8Array): void {
+        this.cachedBytes -= this.contents.get(file)?.data.length ?? 0;
+        this.contents.delete(file);
+        // A size that does not match means the file changed since it was listed.
+        if (data.length > MAX_CACHED_FILE || data.length !== entry.size) {
+            return;
+        }
+        this.contents.set(file, { modified: entry.modified, size: entry.size, data });
+        this.cachedBytes += data.length;
+        for (const [oldest, value] of this.contents) {
+            if (this.cachedBytes <= MAX_CACHED_TOTAL) {
+                break;
+            }
+            this.contents.delete(oldest);
+            this.cachedBytes -= value.data.length;
+        }
     }
 
     /** There is no stat endpoint, so look the entry up in its parent's listing. */
-    private async lookup(path: string): Promise<FileEntry | undefined> {
+    private async lookup(path: string, reading = false): Promise<FileEntry | undefined> {
         if (path === '/') {
             return ROOT;
         }
-        const parent = await this.lookup(dirname(path));
+        const directory = dirname(path);
+        const parent = await this.lookup(directory, reading);
         if (!parent || (parent.isFile && !parent.isSymlink)) {
             return undefined;
         }
-        return (await this.list(dirname(path))).find((e) => e.name === basename(path));
+        const known = this.cache.get(directory);
+        if (reading && known?.names && !known.names.has(basename(path)) && this.now() - known.at! < ABSENT_MS) {
+            return undefined;
+        }
+        return (await this.list(directory)).find((e) => e.name === basename(path));
     }
 
-    private async require(path: string): Promise<FileEntry> {
-        const entry = await this.lookup(path);
+    private async require(path: string, reading = false): Promise<FileEntry> {
+        const entry = await this.lookup(path, reading);
         if (!entry) {
             throw new FsError('FileNotFound', `${path} does not exist.`);
         }

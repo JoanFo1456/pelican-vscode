@@ -22,10 +22,14 @@ export interface MessageNode {
 
 export type Node = PanelNode | ServerNode | MessageNode;
 
+const STATE_MS = 60_000;
+
 export class ServerTree implements vscode.TreeDataProvider<Node> {
     private readonly changed = new vscode.EventEmitter<Node | undefined>();
     readonly onDidChangeTreeData = this.changed.event;
     private nodes: ServerNode[] = [];
+    /** Recently seen states, so a redrawn tree does not ask for every server again. */
+    private readonly states = new Map<string, { state: string; at: number }>();
 
     constructor(private readonly panels: Panels) {
         panels.onDidChange(() => this.refresh());
@@ -36,6 +40,7 @@ export class ServerTree implements vscode.TreeDataProvider<Node> {
     }
 
     setState(panel: string, uuid: string, state: string): void {
+        this.states.set(`${panel}/${uuid}`, { state, at: Date.now() });
         for (const node of this.nodes) {
             if (node.panel === panel && node.server.uuid === uuid) {
                 node.state = state;
@@ -86,7 +91,9 @@ export class ServerTree implements vscode.TreeDataProvider<Node> {
             if (!api) {
                 return [{ kind: 'message', text: 'No API key stored. Sign in again.' }];
             }
-            const nodes = (await api.listServers()).map((server): ServerNode => ({ kind: 'server', panel, server }));
+            const nodes = (await api.listServers()).map(
+                (server): ServerNode => ({ kind: 'server', panel, server, state: this.states.get(`${panel}/${server.uuid}`)?.state }),
+            );
             this.nodes.push(...nodes);
             void this.loadStates(nodes);
             return nodes;
@@ -97,11 +104,15 @@ export class ServerTree implements vscode.TreeDataProvider<Node> {
 
     /** A few at a time: each state is one request against the rate limit. */
     private async loadStates(nodes: ServerNode[]): Promise<void> {
-        const queue = nodes.filter((n) => !n.server.suspended && !n.server.status);
+        const stale = (n: ServerNode) => Date.now() - (this.states.get(`${n.panel}/${n.server.uuid}`)?.at ?? 0) > STATE_MS;
+        const queue = nodes.filter((n) => !n.server.suspended && !n.server.status && stale(n));
         const worker = async () => {
             for (let node = queue.shift(); node; node = queue.shift()) {
                 try {
                     const api = await this.panels.api(node.panel);
+                    if (api?.busy) {
+                        return;
+                    }
                     if (api) {
                         this.setState(node.panel, node.server.uuid, await api.serverState(node.server.uuid));
                     }

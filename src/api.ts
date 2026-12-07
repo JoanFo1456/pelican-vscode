@@ -45,6 +45,9 @@ export interface ApiOptions {
 }
 
 const MAX_ATTEMPTS = 3;
+/** Panel requests wait out a rate limit instead of failing. */
+const MAX_PANEL_ATTEMPTS = 6;
+const MAX_CONCURRENT = 4;
 const MAX_RETRY_WAIT_SECONDS = 60;
 const API_TIMEOUT_MS = 60_000;
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
@@ -60,6 +63,22 @@ export function normalizePanelUrl(input: string): string {
     }
     const path = url.pathname.replace(/\/+$/, '').replace(/\/api(\/client)?$/, '');
     return url.origin + path;
+}
+
+/** Text from a panel, made safe for notifications and dialogs: no links, no control characters. */
+export function plainText(value: string, max = 100): string {
+    return value
+        .replace(/\p{Cc}/gu, ' ')
+        .replace(/[\p{Cf}\p{Co}\p{Cn}[\]()]/gu, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, max);
+}
+
+/** The machine name without its domain, limited to what the panel accepts. */
+export function deviceLabel(hostname: string): string {
+    const name = hostname.split('.')[0]!.replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, 64);
+    return name || 'unknown device';
 }
 
 export function isInsecureRemote(panelUrl: string): boolean {
@@ -80,6 +99,7 @@ export async function exchangeCode(
     panelUrl: string,
     server: string,
     code: string,
+    device: string,
     fetchImpl: typeof fetch = fetch,
 ): Promise<{ apiKey: string; username: string }> {
     let response: Response;
@@ -88,7 +108,7 @@ export async function exchangeCode(
         response = await fetchImpl(`${panelUrl}/vscode-open/exchange`, {
             method: 'POST',
             headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-            body: JSON.stringify({ server, code }),
+            body: JSON.stringify({ server, code, device }),
             redirect: 'error',
             signal: AbortSignal.timeout(API_TIMEOUT_MS),
         });
@@ -101,19 +121,26 @@ export async function exchangeCode(
     }
     if (!response.ok) {
         const body = (await response.json().catch(() => undefined)) as { errors?: { detail?: string }[] } | undefined;
-        throw new ApiError(body?.errors?.[0]?.detail ?? `The panel returned an error (HTTP ${response.status}).`, response.status);
+        const detail = plainText(String(body?.errors?.[0]?.detail ?? ''), 200);
+        throw new ApiError(detail || `The panel returned an error (HTTP ${response.status}).`, response.status);
     }
     const body = (await response.json().catch(() => undefined)) as { api_key?: unknown; username?: unknown } | undefined;
     if (typeof body?.api_key !== 'string' || !body.api_key.startsWith('pacc_')) {
         throw new ApiError('The panel did not return an API key.', response.status);
     }
-    return { apiKey: body.api_key, username: String(body.username ?? '') };
+    return { apiKey: body.api_key, username: plainText(String(body.username ?? '')) };
 }
 
 export class PelicanApi {
     private readonly fetchImpl: typeof fetch;
     private readonly sleep: (ms: number) => Promise<void>;
     private readonly rewriteUrl: (url: URL) => URL;
+
+    private running = 0;
+    private readonly waiting: (() => void)[] = [];
+    private pausedUntil = 0;
+    /** Set while the panel reports that little of the rate limit is left. */
+    private scarceUntil = 0;
 
     constructor(
         readonly panelUrl: string,
@@ -130,9 +157,23 @@ export class PelicanApi {
         return new URL(this.panelUrl).origin;
     }
 
+    /** The public first part of the API key, which names it in the panel. */
+    get keyIdentifier(): string {
+        return this.apiKey.slice(0, 16);
+    }
+
+    /** True when optional requests, such as state polling, should be skipped. */
+    get busy(): boolean {
+        return Date.now() < Math.max(this.pausedUntil, this.scarceUntil);
+    }
+
+    async revokeKey(identifier: string): Promise<void> {
+        await this.request('DELETE', `/account/api-keys/${encodeURIComponent(identifier)}`);
+    }
+
     async account(): Promise<{ username: string }> {
         const body = await this.json<{ attributes: { username: string } }>('GET', '/account');
-        return { username: body.attributes.username };
+        return { username: plainText(String(body.attributes.username)) };
     }
 
     async listServers(): Promise<ServerInfo[]> {
@@ -156,7 +197,7 @@ export class PelicanApi {
     }
 
     async serverState(uuid: string): Promise<string> {
-        const body = await this.json<{ attributes: { current_state: string } }>('GET', `${server(uuid)}/resources`);
+        const body = await this.json<{ attributes: { current_state: string } }>('GET', `${server(uuid)}/resources`, { background: true });
         return body.attributes.current_state;
     }
 
@@ -165,7 +206,8 @@ export class PelicanApi {
     }
 
     async websocket(uuid: string): Promise<WebsocketCredentials> {
-        const body = await this.json<{ data: WebsocketCredentials }>('GET', `${server(uuid)}/websocket`);
+        // Its own, much smaller limit per server, which must not stall everything else.
+        const body = await this.json<{ data: WebsocketCredentials }>('GET', `${server(uuid)}/websocket`, { ownLimit: true });
         const socket = this.checkNodeUrl(body.data.socket, 'ws:', 'wss:');
         return { token: body.data.token, socket: socket.toString() };
     }
@@ -256,7 +298,37 @@ export class PelicanApi {
             headers['Content-Type'] = 'application/octet-stream';
             body = new Uint8Array(init.bytes);
         }
-        return this.send(url, { method, headers, body }, 'panel', API_TIMEOUT_MS);
+        return this.send(url, { method, headers, body }, 'panel', API_TIMEOUT_MS, init);
+    }
+
+    private async acquire(): Promise<void> {
+        if (this.running >= MAX_CONCURRENT) {
+            await new Promise<void>((resolve) => this.waiting.push(resolve));
+        } else {
+            this.running++;
+        }
+        const pause = this.pausedUntil - Date.now();
+        if (pause > 0) {
+            await this.sleep(pause);
+        }
+    }
+
+    /** Hands the slot to the next in line. */
+    private release(): void {
+        const next = this.waiting.shift();
+        if (next) {
+            next();
+        } else {
+            this.running--;
+        }
+    }
+
+    private noteLimit(headers: Headers): void {
+        const limit = Number(headers.get('X-RateLimit-Limit'));
+        const remaining = headers.get('X-RateLimit-Remaining');
+        if (limit > 0 && remaining !== null) {
+            this.scarceUntil = Number(remaining) < limit / 4 ? Date.now() + 60_000 : 0;
+        }
     }
 
     private node(url: string, init: RequestInit): Promise<Response> {
@@ -274,9 +346,20 @@ export class PelicanApi {
         return this.rewriteUrl(url);
     }
 
-    private async send(url: URL, init: RequestInit, target: 'panel' | 'node', timeout: number): Promise<Response> {
+    private async send(
+        url: URL,
+        init: RequestInit,
+        target: 'panel' | 'node',
+        timeout: number,
+        options: RequestOptions = {},
+    ): Promise<Response> {
+        const shared = target === 'panel' && !options.ownLimit;
+        const attempts = options.background ? 1 : shared ? MAX_PANEL_ATTEMPTS : MAX_ATTEMPTS;
         for (let attempt = 1; ; attempt++) {
             let response: Response;
+            if (shared) {
+                await this.acquire();
+            }
             try {
                 // Redirects are refused so credentials only reach the configured address.
                 response = await this.fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeout) });
@@ -284,13 +367,27 @@ export class PelicanApi {
                 const cause = (error as { cause?: { code?: string; message?: string } }).cause;
                 const reason = cause?.code ?? cause?.message ?? (error as Error).name;
                 throw new ApiError(`Could not reach the ${target} (${reason}).`, 0);
+            } finally {
+                if (shared) {
+                    this.release();
+                }
+            }
+            if (shared) {
+                this.noteLimit(response.headers);
             }
             if (response.ok) {
                 return response;
             }
             const retryAfter = parseRetryAfter(response.headers.get('Retry-After'));
-            if (response.status === 429 && attempt < MAX_ATTEMPTS && (retryAfter ?? 1) <= MAX_RETRY_WAIT_SECONDS) {
-                await this.sleep((retryAfter ?? attempt) * 1000);
+            const wait = retryAfter ?? attempt;
+            if (response.status === 429 && shared) {
+                this.pausedUntil = Math.max(this.pausedUntil, Date.now() + wait * 1000);
+            }
+            if (response.status === 429 && attempt < attempts && wait <= MAX_RETRY_WAIT_SECONDS) {
+                // Shared requests wait in acquire(), together with everything queued behind them.
+                if (!shared) {
+                    await this.sleep(wait * 1000);
+                }
                 continue;
             }
             throw new ApiError(await describe(response, target), response.status, retryAfter);
@@ -299,6 +396,10 @@ export class PelicanApi {
 }
 
 interface RequestOptions {
+    /** Gives up at once when rate limited. */
+    background?: boolean;
+    /** The endpoint is limited separately from the rest of the API. */
+    ownLimit?: boolean;
     query?: Record<string, string>;
     json?: unknown;
     bytes?: Uint8Array;
@@ -335,7 +436,7 @@ async function describe(response: Response, target: string): Promise<string> {
     let detail = '';
     try {
         const body = (await response.json()) as { errors?: { detail?: string }[]; error?: string };
-        detail = body.errors?.[0]?.detail ?? body.error ?? '';
+        detail = plainText(String(body.errors?.[0]?.detail ?? body.error ?? ''), 200);
     } catch {
         // Not JSON, for example a proxy error page.
     }

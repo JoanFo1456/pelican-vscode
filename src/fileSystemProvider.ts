@@ -16,7 +16,10 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
     /** Addresses VS Code has read, so Refresh can tell it to read them again. */
     private readonly seen = new Map<string, vscode.Uri>();
 
-    constructor(private readonly panels: Panels) {
+    constructor(
+        private readonly panels: Panels,
+        private readonly log: (message: string) => void = () => undefined,
+    ) {
         panels.onDidChange(() => this.servers.clear());
     }
 
@@ -117,7 +120,7 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
         const server = `${uri.authority.toLowerCase()}/${uuid}`;
         let fs = this.servers.get(server);
         if (!fs) {
-            fs = new ServerFileSystem(api, uuid);
+            fs = new ServerFileSystem(api, uuid, { downloading: (path) => this.log(`downloading ${server}${path}`) });
             this.servers.set(server, fs);
         }
         return { fs, server, path: `/${rest.join('/')}` };

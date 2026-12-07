@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Links from the panel's file pages open that file or folder.
+- Opening a server folder uses far fewer requests; rate limits are waited out instead of shown as errors.
+- File contents are cached while unchanged, and downloads can be traced in the "Pelican" log at Debug level.
+- Signing in from a link shows the account before keeping the key, and names the key after this computer.
+
 ## 0.3.0
 
 - Control the server while editing its files: editor title buttons, Explorer menu and title button.

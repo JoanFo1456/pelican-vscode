@@ -2,8 +2,8 @@
 import { ApiError } from './api';
 import { sameServer, ServerRef } from './servers';
 
-/** The panel caches resource usage this long, so asking more often shows nothing new. */
-export const POLL_MS = 20_000;
+/** The panel caches resource usage for 20 seconds, and the rate limit is shared with file access. */
+export const POLL_MS = 30_000;
 
 export interface MonitorOptions {
     fetch(server: ServerRef): Promise<string>;

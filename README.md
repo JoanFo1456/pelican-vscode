@@ -12,7 +12,7 @@ It uses the panel's client API and the Wings console websocket. Nothing needs to
 - **Start, Restart, Stop** as buttons on each server in the view, shown according to its state; **Kill** is in the right-click menu and asks for confirmation.
 - All of these, plus Open Files and Open Console, are in the command palette (**Pelican: ...**). They ask which server, with the one of the current console or file listed first.
 - While you work in a server's files: Start, Restart and Stop icons in the editor title bar, a **Pelican** submenu on files and folders in the Explorer, and a power button in the Explorer title.
-- A status bar item shows the server and its state whenever a server folder or console is open, and opens a power menu with Open Console (**Pelican: Power...**). With several server folders it follows the active file, or asks. States are refreshed every 20 seconds while the window is focused.
+- A status bar item shows the server and its state whenever a server folder or console is open, and opens a power menu with Open Console (**Pelican: Power...**). With several server folders it follows the active file, or asks. States are refreshed every 30 seconds while the window is focused, and not while the panel is rate limiting.
 - **Open in VS Code** from the panel, if it has the `vscode-open` plugin.
 - Several panels can be signed in at once.
 
@@ -29,9 +29,13 @@ Wings only accepts console connections from the panel's address. Enter the same 
 
 ## Open in VS Code
 
-With the `vscode-open` plugin enabled on the panel, a server's console and file pages have an **Open in VS Code** button. If you are not signed in to that panel yet, VS Code asks you to confirm its address, then receives a new API key (listed in your profile as "VS Code") using a one-time code that expires after 60 seconds. No key needs to be copied.
+With the `vscode-open` plugin enabled on the panel, a server's console and file pages have an **Open in VS Code** button. If you are not signed in to that panel yet, VS Code asks you to confirm its address, then receives a new API key (listed in your profile as "VS Code") using a one-time code that expires after 60 seconds. No key needs to be copied. VS Code shows the account and server before keeping the key, and deletes it if you decline. The key is named after your computer, and an earlier one created this way on it is deleted. From the file editor the file is opened too, and from the file list the folder.
 
 Any website can create such a link. Only confirm if you just clicked the button yourself, on the address shown. Links to panels without HTTPS are refused, except on `localhost` and `127.0.0.1`.
+
+## Requests and rate limits
+
+The panel limits each account to 256 API requests a minute by default, shared with your browser. Folder listings and file contents are cached briefly, missing files are remembered for a minute, and when the limit is reached requests wait instead of failing. The extension downloads a file only when VS Code or another extension asks to read it. To see which files are read, set the log level to Debug (**Developer: Set Log Level**) and open the **Pelican** output.
 
 ## Permissions
 
