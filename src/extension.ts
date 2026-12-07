@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
 import { exchangeCode, isInsecureRemote, normalizePanelUrl, PelicanApi, PowerSignal } from './api';
 import { PelicanFileSystemProvider } from './fileSystemProvider';
+import { StateMonitor } from './monitor';
 import { handleOpenLink, parseOpenLink, PendingOpen, shouldResume } from './openLink';
 import { panelId, Panels } from './panels';
-import { preferredFirst, sameServer, ServerRef, serverOfUri, ServerTarget } from './servers';
+import { preferredFirst, sameServer, serverContext, ServerRef, serverOfUri, ServerTarget, statusTarget } from './servers';
 import { openConsole } from './terminal';
 import { ServerNode, ServerTree } from './tree';
 
@@ -15,21 +16,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const panels = new Panels(context);
     const files = new PelicanFileSystemProvider(panels);
     const tree = new ServerTree(panels);
-    const consoles = new Map<vscode.Terminal, ServerTarget & { state?: string }>();
-
-    const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-    status.name = 'Pelican power';
-    status.command = 'pelican.power';
-    status.tooltip = 'Start, restart, stop or kill the server of this console';
-    const updateStatus = () => {
-        const target = vscode.window.activeTerminal && consoles.get(vscode.window.activeTerminal);
-        if (!target) {
-            status.hide();
-            return;
-        }
-        status.text = `$(server-process) ${target.name}${target.state ? `: ${target.state}` : ''}`;
-        status.show();
-    };
+    const consoles = new Map<vscode.Terminal, ServerTarget>();
 
     // VS Code does not say whether an editor or a terminal has focus; the one changed last wins.
     let terminalWasLast = false;
@@ -43,14 +30,59 @@ export function activate(context: vscode.ExtensionContext): void {
     updateContext();
     panels.onDidChange(updateContext);
 
-    const command = (name: string, handler: (node?: ServerNode) => Promise<void> | void) =>
-        vscode.commands.registerCommand(`pelican.${name}`, async (node?: ServerNode) => {
+    const command = (name: string, handler: (arg?: ServerNode | vscode.Uri) => Promise<void> | void) =>
+        vscode.commands.registerCommand(`pelican.${name}`, async (arg?: ServerNode | vscode.Uri) => {
             try {
-                await handler(node);
+                await handler(arg);
             } catch (error) {
                 void vscode.window.showErrorMessage(`Pelican: ${(error as Error).message}`);
             }
         });
+
+    /** The servers whose files are open as workspace folders. */
+    const serverFolders = (): ServerTarget[] =>
+        (vscode.workspace.workspaceFolders ?? []).flatMap((folder) => {
+            const server = serverOfUri(folder.uri);
+            return server ? [{ ...server, name: folder.name }] : [];
+        });
+
+    const focusedConsole = () => vscode.window.activeTerminal && consoles.get(vscode.window.activeTerminal);
+    const activeFile = () => serverOfUri(vscode.window.activeTextEditor?.document.uri);
+    const barTarget = () => statusTarget(serverFolders(), activeFile(), focusedConsole(), terminalWasLast);
+
+    const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+    status.name = 'Pelican power';
+    status.command = 'pelican.power';
+    status.tooltip = 'Start, restart, stop or kill a server, or open its console';
+
+    const updateStatus = () => {
+        const folders = serverFolders();
+        const target = barTarget();
+        const file = activeFile();
+        const fileState = file && monitor.state(file);
+        void vscode.commands.executeCommand('setContext', 'pelican.hasFolder', folders.length > 0);
+        void vscode.commands.executeCommand('setContext', 'pelican.activeServerState', serverContext(fileState ?? '').split('.')[1]);
+        if (!target && folders.length === 0) {
+            status.hide();
+            return;
+        }
+        const state = target && monitor.state(target);
+        status.text = `$(server-process) ${target ? `${target.name}${state ? `: ${state}` : ''}` : 'Pelican power'}`;
+        status.show();
+    };
+
+    const monitor = new StateMonitor({
+        fetch: async (server) => (await apiFor(server)).serverState(server.uuid),
+        changed: (server, state) => {
+            tree.setState(server.panel, server.uuid, state);
+            updateStatus();
+        },
+        active: () => vscode.window.state.focused,
+    });
+    const watchFolders = () => {
+        monitor.setTargets(serverFolders());
+        updateStatus();
+    };
 
     const apiFor = async (target: ServerRef): Promise<PelicanApi> => {
         const api = await panels.api(target.panel);
@@ -97,11 +129,23 @@ export function activate(context: vscode.ExtensionContext): void {
         return (await vscode.window.showQuickPick(load(), { title, placeHolder: 'Select a server' }))?.target;
     };
 
-    /** Runs on the clicked tree item, or asks which server when started from the command palette. */
+    /** The server of a tree item, or of the file a menu was opened on. */
+    const targetOf = async (arg?: ServerNode | vscode.Uri): Promise<ServerTarget | undefined> => {
+        if (arg instanceof vscode.Uri) {
+            const server = serverOfUri(arg);
+            if (!server) {
+                return undefined;
+            }
+            const folder = serverFolders().find((f) => sameServer(f, server));
+            return folder ?? { ...server, name: (await (await apiFor(server)).server(server.uuid)).name };
+        }
+        return arg?.kind === 'server' ? { panel: arg.panel, uuid: arg.server.uuid, name: arg.server.name } : undefined;
+    };
+
+    /** Runs on the clicked item or file, or asks which server when started from the command palette. */
     const serverCommand = (name: string, title: string, handler: (target: ServerTarget, api: PelicanApi) => Promise<void> | void) =>
-        command(name, async (node) => {
-            const target =
-                node?.kind === 'server' ? { panel: node.panel, uuid: node.server.uuid, name: node.server.name } : await pickServer(title);
+        command(name, async (arg) => {
+            const target = (await targetOf(arg)) ?? (await pickServer(title));
             if (target) {
                 await handler(target, await apiFor(target));
             }
@@ -124,7 +168,7 @@ export function activate(context: vscode.ExtensionContext): void {
             tree.refresh();
             throw new Error(`Could not ${signal} ${target.name}. ${(error as Error).message}`);
         }
-        tree.setState(target.panel, target.uuid, OPTIMISTIC[signal]);
+        monitor.report(target, OPTIMISTIC[signal]);
         void vscode.window.showInformationMessage(`Pelican: sent ${signal} to ${target.name}.`);
         // The panel caches resource usage for 20 seconds.
         const timer = setTimeout(() => tree.refresh(), 21_000);
@@ -133,6 +177,26 @@ export function activate(context: vscode.ExtensionContext): void {
 
     const power = (signal: PowerSignal) =>
         serverCommand(signal, `Pelican: ${signal[0]!.toUpperCase()}${signal.slice(1)}`, (target, api) => sendPower(signal, target, api));
+
+    const showConsole = (target: ServerTarget, api: PelicanApi) => {
+        const terminal = openConsole(api, target.uuid, target.name, (state) => monitor.report(target, state));
+        consoles.set(terminal, target);
+        terminalWasLast = true;
+        updateStatus();
+    };
+
+    /** With several server folders and nothing to go by, asks among those. */
+    const pickPowerTarget = async (): Promise<ServerTarget | undefined> => {
+        const folders = serverFolders();
+        if (folders.length === 0) {
+            return pickServer('Pelican: Power');
+        }
+        const picked = await vscode.window.showQuickPick(
+            folders.map((target) => ({ label: target.name, description: monitor.state(target), target })),
+            { title: 'Pelican: Power', placeHolder: 'Select a server' },
+        );
+        return picked?.target;
+    };
 
     const openFolder = async (target: ServerTarget, message?: string) => {
         const uri = vscode.Uri.from({ scheme: 'pelican', authority: target.panel, path: `/${target.uuid}` });
@@ -192,6 +256,14 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.workspace.registerFileSystemProvider('pelican', files, { isCaseSensitive: true }),
         vscode.window.registerTreeDataProvider('pelican.servers', tree),
         status,
+        monitor,
+        vscode.workspace.onDidChangeWorkspaceFolders(watchFolders),
+        vscode.window.onDidChangeWindowState((state) => {
+            if (state.focused) {
+                void monitor.poll();
+            }
+        }),
+        panels.onDidChange(() => void monitor.poll()),
         vscode.window.registerUriHandler({ handleUri: (uri) => void openFromLink(uri) }),
         vscode.window.onDidCloseTerminal((terminal) => {
             consoles.delete(terminal);
@@ -205,6 +277,7 @@ export function activate(context: vscode.ExtensionContext): void {
             if (editor) {
                 terminalWasLast = false;
             }
+            updateStatus();
         }),
 
         command('signIn', () => signIn(panels)),
@@ -227,29 +300,27 @@ export function activate(context: vscode.ExtensionContext): void {
         }),
 
         serverCommand('openFiles', 'Pelican: Open Files', (target) => openFolder(target)),
-        serverCommand('openConsole', 'Pelican: Open Console', (target, api) => {
-            const entry: ServerTarget & { state?: string } = { ...target };
-            const terminal = openConsole(api, target.uuid, target.name, (state) => {
-                entry.state = state;
-                tree.setState(target.panel, target.uuid, state);
-                updateStatus();
-            });
-            consoles.set(terminal, entry);
-            terminalWasLast = true;
-            updateStatus();
-        }),
-        command('power', async () => {
-            const focused = vscode.window.activeTerminal && consoles.get(vscode.window.activeTerminal);
-            const target = focused ?? (await pickServer('Pelican: Power'));
+        serverCommand('openConsole', 'Pelican: Open Console', showConsole),
+        command('power', async (arg) => {
+            const target = (await targetOf(arg)) ?? barTarget() ?? (await pickPowerTarget());
             if (!target) {
                 return;
             }
-            const signal = await vscode.window.showQuickPick(
-                SIGNALS.map((value) => ({ label: value[0]!.toUpperCase() + value.slice(1), value })),
+            const choice = await vscode.window.showQuickPick(
+                [
+                    ...SIGNALS.map((signal) => ({ label: signal[0]!.toUpperCase() + signal.slice(1), signal })),
+                    { label: 'Open Console', signal: undefined },
+                ],
                 { title: `Power: ${target.name}` },
             );
-            if (signal) {
-                await sendPower(signal.value, target, await apiFor(target));
+            if (!choice) {
+                return;
+            }
+            const api = await apiFor(target);
+            if (choice.signal) {
+                await sendPower(choice.signal, target, api);
+            } else {
+                showConsole(target, api);
             }
         }),
         power('start'),
@@ -258,6 +329,7 @@ export function activate(context: vscode.ExtensionContext): void {
         power('kill'),
     );
     resumeOpen();
+    watchFolders();
 }
 
 async function signIn(panels: Panels): Promise<void> {

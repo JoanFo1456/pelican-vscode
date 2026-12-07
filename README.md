@@ -11,7 +11,8 @@ It uses the panel's client API and the Wings console websocket. Nothing needs to
 - **Open Console** shows live output and sends commands, with line editing and history.
 - **Start, Restart, Stop** as buttons on each server in the view, shown according to its state; **Kill** is in the right-click menu and asks for confirmation.
 - All of these, plus Open Files and Open Console, are in the command palette (**Pelican: ...**). They ask which server, with the one of the current console or file listed first.
-- While a console is focused, a status bar item shows the server and opens a power menu (**Pelican: Power...**).
+- While you work in a server's files: Start, Restart and Stop icons in the editor title bar, a **Pelican** submenu on files and folders in the Explorer, and a power button in the Explorer title.
+- A status bar item shows the server and its state whenever a server folder or console is open, and opens a power menu with Open Console (**Pelican: Power...**). With several server folders it follows the active file, or asks. States are refreshed every 20 seconds while the window is focused.
 - **Open in VS Code** from the panel, if it has the `vscode-open` plugin.
 - Several panels can be signed in at once.
 

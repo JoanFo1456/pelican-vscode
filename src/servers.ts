@@ -37,3 +37,18 @@ export function preferredFirst<T extends ServerRef>(targets: T[], preferred: Ser
     }
     return [...targets].sort((a, b) => Number(sameServer(b, preferred)) - Number(sameServer(a, preferred)));
 }
+
+/**
+ * The server the status bar is about: the focused console or the active file, else the only
+ * open server folder. Undefined with several folders means "ask".
+ */
+export function statusTarget(
+    folders: ServerTarget[],
+    file: ServerRef | undefined,
+    console: ServerTarget | undefined,
+    consoleWasLast: boolean,
+): ServerTarget | undefined {
+    const fromFile = file && folders.find((f) => sameServer(f, file));
+    const chosen = consoleWasLast ? (console ?? fromFile) : (fromFile ?? console);
+    return chosen ?? (folders.length === 1 ? folders[0] : undefined);
+}

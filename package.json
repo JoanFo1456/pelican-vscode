@@ -2,7 +2,7 @@
   "name": "pelican-servers",
   "displayName": "Pelican Servers (unofficial)",
   "description": "Edit Pelican Panel game server files as a VS Code workspace and use the server console in the terminal.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "JoanFo",
   "license": "AGPL-3.0-or-later",
   "private": true,
@@ -142,6 +142,11 @@
           "command": "pelican.signOut",
           "when": "view == pelican.servers",
           "group": "overflow"
+        },
+        {
+          "command": "pelican.power",
+          "when": "view == workbench.explorer.fileView && pelican.hasFolder",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
@@ -200,8 +205,60 @@
           "when": "view == pelican.servers && viewItem =~ /^server\\./",
           "group": "3_danger@1"
         }
+      ],
+      "editor/title": [
+        {
+          "command": "pelican.start",
+          "when": "resourceScheme == pelican && pelican.activeServerState =~ /^(offline|unknown)$/",
+          "group": "navigation@1"
+        },
+        {
+          "command": "pelican.restart",
+          "when": "resourceScheme == pelican && pelican.activeServerState =~ /^(running|starting|unknown)$/",
+          "group": "navigation@2"
+        },
+        {
+          "command": "pelican.stop",
+          "when": "resourceScheme == pelican && pelican.activeServerState =~ /^(running|starting|unknown)$/",
+          "group": "navigation@3"
+        }
+      ],
+      "explorer/context": [
+        {
+          "submenu": "pelican.server",
+          "when": "resourceScheme == pelican",
+          "group": "7_pelican"
+        }
+      ],
+      "pelican.server": [
+        {
+          "command": "pelican.start",
+          "group": "1_power@1"
+        },
+        {
+          "command": "pelican.restart",
+          "group": "1_power@2"
+        },
+        {
+          "command": "pelican.stop",
+          "group": "1_power@3"
+        },
+        {
+          "command": "pelican.openConsole",
+          "group": "2_console@1"
+        },
+        {
+          "command": "pelican.kill",
+          "group": "3_danger@1"
+        }
       ]
-    }
+    },
+    "submenus": [
+      {
+        "id": "pelican.server",
+        "label": "Pelican"
+      }
+    ]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Control the server while editing its files: editor title buttons, Explorer menu and title button.
+- The status bar item is shown whenever a server folder is open, with the current state.
+
 ## 0.2.0
 
 - Open a server from the panel's "Open in VS Code" button (needs the `vscode-open` panel plugin).
