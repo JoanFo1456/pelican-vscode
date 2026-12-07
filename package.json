@@ -208,7 +208,7 @@
     "test": "vitest run",
     "build": "esbuild src/extension.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/extension.js --external:vscode --external:bufferutil --external:utf-8-validate --minify",
     "vscode:prepublish": "npm run typecheck && npm run build",
-    "package": "vsce package --no-dependencies"
+    "package": "npx @vscode/vsce package --no-dependencies --allow-missing-repository"
   },
   "dependencies": {
     "ws": "^8.23.1"

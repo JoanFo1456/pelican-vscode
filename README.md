@@ -1,0 +1,54 @@
+# Pelican Servers (unofficial)
+
+Edit the files of your [Pelican Panel](https://pelican.dev) game servers as a VS Code workspace, and use their consoles in the VS Code terminal. This is an unofficial extension; it is not affiliated with or endorsed by the Pelican project.
+
+It uses only the panel's client API and the Wings console websocket. Nothing needs to be installed or changed on the panel or on Wings.
+
+## Features
+
+- **Pelican** view in the activity bar listing your servers and their state.
+- **Open Files** adds a server as a workspace folder (`pelican://...`): browse, edit, create, rename, copy and delete.
+- **Open Console** shows live output and sends commands, with line editing and history.
+- **Start, Restart, Stop, Kill** (Kill asks for confirmation).
+- Several panels can be signed in at once.
+
+## Setup
+
+1. In the panel, open your profile (top right menu), go to **API Keys** and create a key. Copy it right away. This is a *client* (account) key and starts with `pacc_`; application keys (`papp_`) do not work here. If you restrict the key to certain IP addresses, include the one this computer uses.
+2. In VS Code run **Pelican: Sign In**, then enter the panel URL and the key.
+
+The key is stored in VS Code's secret storage, never in settings or logs. The extension warns before using a plain `http://` panel that is not on this computer.
+
+Your computer must be able to reach both the panel and the node (Wings) address and port, the same as a browser using the panel. Downloads, large uploads and the console connect to the node directly.
+
+## Permissions
+
+Everything is limited to what your account may do on each server. Missing subuser permissions show up as "Permission denied" errors.
+
+## Limitations
+
+- The console is the **game server's standard input**, not a shell. You cannot run operating system commands in it.
+- **No content search** or quick file search across a server: VS Code's search does not work on these folders.
+- No change notifications. Run **Pelican: Refresh** to see changes made by the game server or other people. VS Code still checks the modification time when you save.
+- Extensions that need files on your disk (language servers, Git, debuggers) mostly do not work on `pelican://` folders.
+- Files over 100 MiB cannot be opened. Writes over 4 MiB are uploaded to the node and limited by the node's upload limit.
+- Files cannot be moved between servers, only copied.
+- Adding the first workspace folder to an empty window makes VS Code reload extensions, which closes open consoles.
+- Nodes or panels with certificates your system does not trust are not supported.
+
+## Development
+
+```
+npm install
+npm test
+npm run typecheck
+npm run package
+```
+
+## Credits
+
+The idea of a VS Code extension for a game server panel comes from [FeatherPanel](https://featherpanel.com). No code from it is used here.
+
+## License
+
+AGPL-3.0-or-later. See `LICENSE`.
