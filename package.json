@@ -480,7 +480,7 @@
     "test": "vitest run",
     "build": "esbuild src/extension.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/extension.js --external:vscode --external:cpu-features --external:*.node --external:bufferutil --external:utf-8-validate --minify",
     "vscode:prepublish": "npm run typecheck && npm run build",
-    "package": "npx @vscode/vsce package --no-dependencies --allow-missing-repository"
+    "package": "vsce package --no-dependencies"
   },
   "dependencies": {
     "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
@@ -493,8 +493,17 @@
     "@types/ssh2": "^1.15.6",
     "@types/vscode": "~1.95.0",
     "@types/ws": "^8.18.2",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JoanFo1456/pelican-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/JoanFo1456/pelican-vscode/issues"
+  },
+  "homepage": "https://github.com/JoanFo1456/pelican-vscode#readme"
 }
