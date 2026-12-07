@@ -413,6 +413,7 @@ export function activate(context: vscode.ExtensionContext): void {
                     `Pelican: could not remove the VS Code SSH key from your panel account (${error.message}). Remove it in your account settings.`,
                 );
             });
+            // Last, since it may be the very key in use.
             const { [panelId(url)]: linkKey, ...linkKeys } = context.globalState.get<Record<string, string>>(LINK_KEYS, {});
             if (api) {
                 await revokeLinkKey(api, linkKey).catch((error: Error) => {

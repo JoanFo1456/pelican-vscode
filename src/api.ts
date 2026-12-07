@@ -2,6 +2,7 @@ import { createWriteStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
+// Error messages never include request URLs or credentials.
 
 export interface ServerInfo {
     uuid: string;
@@ -101,6 +102,7 @@ export async function exchangeCode(
 ): Promise<{ apiKey: string; username: string }> {
     let response: Response;
     try {
+        // Never retried or redirected: the code works once and belongs to this panel only.
         response = await fetchImpl(`${panelUrl}/vscode-open/exchange`, {
             method: 'POST',
             headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -253,6 +255,7 @@ export class PelicanApi {
     }
 
     async downloadFile(uuid: string, file: string): Promise<Uint8Array> {
+        // The panel URL-decodes this value a second time, so protect literal "%".
         const body = await this.json<{ attributes: { url: string } }>('GET', `${server(uuid)}/files/download`, {
             query: { file: file.replaceAll('%', '%25') },
         });
@@ -432,6 +435,7 @@ export class PelicanApi {
                 await this.acquire();
             }
             try {
+                // Redirects are refused so credentials only reach the configured address.
                 response = await this.fetchImpl(url, { ...init, redirect: 'error', signal: options.signal
                     ? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)])
                     : AbortSignal.timeout(timeout) });
@@ -451,6 +455,7 @@ export class PelicanApi {
                 return response;
             }
             const retryAfter = parseRetryAfter(response.headers.get('Retry-After'));
+            // A real panel answers "Retry-After: 0" while still refusing, so the wait grows.
             const wait = Math.max(retryAfter ?? attempt, attempt - 1, 1);
             if (response.status === 429 && shared) {
                 this.pausedUntil = Math.max(this.pausedUntil, Date.now() + wait * 1000);

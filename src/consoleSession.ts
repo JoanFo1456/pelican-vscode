@@ -27,7 +27,9 @@ export interface ConsoleOptions {
     pingMs?: number;
 }
 
+/** Wings drops frames over 4096 bytes and closes the connection. */
 export const MAX_COMMAND_BYTES = 3500;
+// Wings accepts a burst of 10 commands and then one per second.
 const COMMAND_BURST = 10;
 const COMMAND_REFILL_MS = 1000;
 const MAX_FAILURES = 8;

@@ -218,6 +218,7 @@ export class SftpAccess {
         return text ? (JSON.parse(text) as StoredKey) : undefined;
     }
 
+    /** Host keys are trusted on first use and must not change afterwards. */
     private trust(node: string, print: string): boolean {
         const known = this.deps.state.get<Record<string, string>>(HOST_KEYS) ?? {};
         if (!known[node]) {

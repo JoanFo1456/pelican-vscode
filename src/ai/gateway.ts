@@ -10,6 +10,7 @@ export interface GatewayDeps {
 
 export const MAX_REQUESTS = 100;
 
+/** These would hand a script credentials or access to the account. */
 function refusal(method: string, path: string): string | undefined {
     const lower = path.toLowerCase();
     if (/^\/account\/(api-keys|ssh-keys)(\/|$)/.test(lower) || (method !== 'GET' && /^\/account(\/|$)/.test(lower))) {
@@ -56,6 +57,7 @@ export function createGateway(deps: GatewayDeps, signal?: AbortSignal): (name: s
         if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) {
             throw new Error('The method must be GET, POST, PUT or DELETE.');
         }
+        // No encoding, query or dot segments: what is checked is exactly what is requested.
         if (typeof rawPath !== 'string' || !/^\/[A-Za-z0-9_\-./]*$/.test(rawPath) || /\/\/|(^|\/)\.\.?(\/|$)/.test(rawPath)) {
             throw new Error('The path must be a plain API path such as /servers/{uuid}/files/list. Put parameters in query.');
         }
@@ -67,6 +69,7 @@ export function createGateway(deps: GatewayDeps, signal?: AbortSignal): (name: s
         const query = isObject(options.query)
             ? Object.fromEntries(Object.entries(options.query).map(([k, v]) => [k, String(v)]))
             : undefined;
+        // PHP reads ".method" or " _method" as _method too.
         const overrides = (names: object) => Object.keys(names).some((k) => /^_method/i.test(k.trim().replace(/[ .[]/g, '_')));
         if ((query && overrides(query)) || (isObject(options.body) && overrides(options.body))) {
             throw new Error('_method is not allowed.');

@@ -180,6 +180,7 @@ export async function extract(
         }
     } finally {
         if (moved) {
+            // Never delete the folder while it may still hold the archive.
             await side.api.rename(side.uuid, inside, archive);
         }
         await remove(side, staging);
@@ -322,6 +323,7 @@ async function sendTree(
     for (const child of await on(from, 'read', () => from.api.listFiles(from.uuid, source))) {
         const path = join(source, child.name);
         if (!child.isFile) {
+            // A link can point back up the tree.
             if (!child.isSymlink) {
                 await sendTree(request, path, join(target, child.name), copied, depth + 1, step, context);
             } else if (move) {
@@ -349,6 +351,7 @@ async function verify(
 ): Promise<void> {
     const same = (a: FileEntry, b: FileEntry | undefined, path: string) => {
         const file = a.isFile && !a.isSymlink;
+        // Tar rounds times to the second, while listings cut them off.
         const changed = copied ? copied.get(path) !== a.modified : Math.abs(a.modified - (b?.modified ?? 0)) > 1000;
         if (!b || b.isFile !== a.isFile || (file && (b.size !== a.size || changed))) {
             throw new Error(`${path} did not arrive unchanged on ${to.name}, so nothing was moved.`);

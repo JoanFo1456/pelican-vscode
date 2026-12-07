@@ -1,3 +1,4 @@
+// Any website can create an open link, so nothing in it is trusted.
 
 import { ApiError, normalizePanelUrl, panelId, plainText, ServerInfo } from './api';
 
@@ -96,6 +97,7 @@ export async function handleOpenLink(link: OpenLink, deps: OpenLinkDeps): Promis
     const { apiKey, username } = await deps.exchange(link);
     const client = deps.connect(link.panelUrl, apiKey);
     const previous = deps.linkKey(panel);
+    // The link may carry someone else's code, so the account is shown before anything is kept.
     let server: ServerInfo;
     let accepted = false;
     try {

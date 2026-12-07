@@ -66,6 +66,7 @@ export function normalizePath(path: string): string {
     return `/${parts.join('/')}`;
 }
 
+/** Server files must not configure the user's VS Code or AI tools, which can start programs. */
 export function isEditorConfig(path: string): boolean {
     return normalizePath(path)
         .split('/')

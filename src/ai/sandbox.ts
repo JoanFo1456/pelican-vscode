@@ -1,3 +1,4 @@
+// AI scripts run in QuickJS-WASM: Node's vm module shares objects with the extension and is not a sandbox.
 import variant from '@jitl/quickjs-singlefile-cjs-release-sync';
 import { newQuickJSWASMModuleFromVariant, QuickJSDeferredPromise, QuickJSHandle } from 'quickjs-emscripten-core';
 
@@ -56,6 +57,7 @@ export async function runScript(code: string, host: Host, signal?: AbortSignal, 
     let finished = false;
     let wake = () => {};
     const deferred = new Set<QuickJSDeferredPromise>();
+    // Every handle must be released before the engine is, or it aborts.
     const handles: QuickJSHandle[] = [];
     const keep = (handle: QuickJSHandle) => (handles.push(handle), handle);
 

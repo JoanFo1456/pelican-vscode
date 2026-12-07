@@ -237,6 +237,7 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
 }
 
 function hidden(path: string): boolean {
+    // Only the user setting counts: a server or workspace file must not switch this on.
     return isEditorConfig(path) && vscode.workspace.getConfiguration('pelican').inspect<boolean>('showWorkspaceConfig')?.globalValue !== true;
 }
 
