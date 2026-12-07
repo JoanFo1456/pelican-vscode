@@ -144,8 +144,8 @@ export class ServerFileSystem {
             const directory = normalizePath(path);
             const cached = this.cache.get(directory);
             const known = cached && (cached.at === undefined || this.now() - cached.at < this.cacheMs);
-            // Only the API route has a rate limit to protect.
-            if (this.budget && !known && !(await this.direct?.available()) && this.guard.refuses(directory)) {
+            // On both routes: one refused folder ends VS Code's own scan, which would otherwise walk it all again.
+            if (this.budget && !known && this.guard.refuses(directory)) {
                 // An error, never an empty folder, so nothing false is shown or remembered.
                 throw new FsError('Unavailable', `${directory} was not read because something is reading every folder. Expand it again to load it.`);
             }

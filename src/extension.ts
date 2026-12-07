@@ -37,14 +37,6 @@ export function activate(context: vscode.ExtensionContext): void {
         enabled: () => vscode.workspace.getConfiguration('pelican').get<string>('fileAccess', 'auto') !== 'api',
         device: deviceLabel(hostname()),
         log: (message) => log.info(message),
-        ask: async (panelUrl, keyName) => {
-            const answer = await vscode.window.showInformationMessage(
-                `Pelican: use SFTP for files on ${panelUrl}? It is faster and spares your rate limit, and adds the SSH key "${keyName}" to your panel account.`,
-                'Use SFTP',
-                'Use API Only',
-            );
-            return answer === undefined ? undefined : answer === 'Use SFTP';
-        },
         hostKeyChanged: (node) => {
             log.warn(`SFTP: the host key of ${node} changed. Not connecting; using the API.`);
             if (!warned.has(node)) {

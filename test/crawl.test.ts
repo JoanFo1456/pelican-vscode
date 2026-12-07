@@ -123,6 +123,24 @@ describe('a crawler walking the workspace', () => {
     });
 });
 
+describe('a scanner that stops at the first error, like VS Code\'s JS/TS Chat Features', () => {
+    it('ends after the first refused folder, on the SFTP route too', async () => {
+        const tree = paper();
+        const listed: string[] = [];
+        const direct = { available: async () => true, list: async (path: string) => (listed.push(path), tree.get(path) ?? []) };
+        const fs = new ServerFileSystem({} as FilesApi, 'u', { direct: direct as never, budget: new ListingBudget(), skip: () => SKIP });
+        const walk = async (directory: string): Promise<void> => {
+            for (const e of await fs.readDirectory(directory)) {
+                if (!e.isFile) {
+                    await walk(`${directory === '/' ? '' : directory}/${e.name}`);
+                }
+            }
+        };
+        await expect(walk('/')).rejects.toMatchObject({ code: 'Unavailable' });
+        expect(listed.length).toBeLessThanOrEqual(24);
+    });
+});
+
 describe('browsing by hand', () => {
     it('opens heavy folders at once and is not taken for a crawl', async () => {
         const t = setup();

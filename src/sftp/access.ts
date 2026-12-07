@@ -2,7 +2,7 @@
 import { ApiError, PelicanApi } from '../api';
 import { generateKey, SftpSession, SftpTarget } from './session';
 
-export type KeyApi = Pick<PelicanApi, 'account' | 'sftpDetails' | 'addSshKey' | 'removeSshKey'>;
+export type KeyApi = Pick<PelicanApi, 'account' | 'sftpDetails' | 'sshKeys' | 'addSshKey' | 'removeSshKey'>;
 
 export interface Store {
     get<T>(key: string): T | undefined;
@@ -20,29 +20,36 @@ export interface AccessDeps {
     secrets: Secrets;
     /** False when the setting asks for the API only. */
     enabled(): boolean;
-    /** True to use SFTP, false to keep to the API, undefined when not answered. */
-    ask(panelUrl: string, keyName: string): PromiseLike<boolean | undefined>;
     hostKeyChanged(node: string): void;
     log(message: string): void;
     device: string;
+    /** How long another window gets to store its key first. */
+    settleMs?: number;
 }
 
 interface StoredKey {
     privateKey: string;
     fingerprint: string;
     username: string;
+    publicKey?: string;
+    /** False until the panel has accepted it. */
+    registered?: boolean;
 }
 
 const DETAILS_MS = 10 * 60_000;
 export const HOST_KEYS = 'pelican.sftp.hostKeys';
-const choice = (panelUrl: string) => `pelican.sftp.use:${panelUrl}`;
+/** 0.8.0 asked before using SFTP; a stored answer no longer counts. */
+const oldChoice = (panelUrl: string) => `pelican.sftp.use:${panelUrl}`;
+const MAX_KEY_NAME = 191;
 const secret = (panelUrl: string) => `pelican.sshKey:${panelUrl}`;
 
 export class SftpAccess {
     private readonly sessions = new Map<string, SftpSession>();
     private readonly accounts = new WeakMap<KeyApi, Promise<string>>();
     private readonly keys = new Map<string, Promise<StoredKey>>();
-    private readonly asked = new Set<string>();
+    private readonly repairs = new Map<string, Promise<boolean>>();
+    private readonly reregistered = new Set<string>();
+    private readonly signedOut = new WeakSet<KeyApi>();
     private readonly details = new Map<string, { at: number; value: ReturnType<KeyApi['sftpDetails']> }>();
     private readonly told = new Set<string>();
 
@@ -70,12 +77,16 @@ export class SftpAccess {
 
     /** Removes the key from the account, while the API key still works. */
     async signOut(panelUrl: string, api: KeyApi | undefined): Promise<void> {
+        // Nothing may create a new key while this one is being removed.
+        if (api) {
+            this.signedOut.add(api);
+        }
         this.closeAll();
-        this.asked.delete(panelUrl);
-        this.keys.delete(panelUrl);
+        await this.keys.get(panelUrl)?.catch(() => undefined);
         const stored = await this.stored(panelUrl);
         await this.deps.secrets.delete(secret(panelUrl));
-        await this.deps.state.update(choice(panelUrl), undefined);
+        await this.deps.state.update(oldChoice(panelUrl), undefined);
+        this.reregistered.delete(panelUrl);
         if (stored && api) {
             await api.removeSshKey(stored.fingerprint).catch((error: ApiError) => {
                 if (error.status !== 404) {
@@ -86,11 +97,13 @@ export class SftpAccess {
     }
 
     private async target(panelUrl: string, api: KeyApi, uuid: string): Promise<SftpTarget | undefined> {
-        const why = !this.deps.enabled() ? 'the pelican.fileAccess setting' : !this.allowed(panelUrl) ? 'SFTP not accepted' : undefined;
-        if (why) {
-            if (!this.told.has(`${panelUrl} ${why}`)) {
-                this.told.add(`${panelUrl} ${why}`);
-                this.deps.log(`Files of ${panelUrl} use the API (${why}).`);
+        if (this.signedOut.has(api)) {
+            return undefined;
+        }
+        if (!this.deps.enabled()) {
+            if (!this.told.has(panelUrl)) {
+                this.told.add(panelUrl);
+                this.deps.log(`Files of ${panelUrl} use the API (the pelican.fileAccess setting).`);
             }
             return undefined;
         }
@@ -105,6 +118,7 @@ export class SftpAccess {
                 username: `${username}.${identifier}`,
                 privateKey: key.privateKey,
                 trust: (print) => this.trust(node, print),
+                refused: () => this.refused(panelUrl, api, username, key.fingerprint),
             };
         } catch (error) {
             this.deps.log(`SFTP could not be set up (${(error as Error).message}); using the API.`);
@@ -123,22 +137,8 @@ export class SftpAccess {
         return known.value;
     }
 
-    /** Asks once, without holding up the file that is waiting. */
-    private allowed(panelUrl: string): boolean {
-        const chosen = this.deps.state.get<boolean>(choice(panelUrl));
-        if (chosen === undefined && !this.asked.has(panelUrl)) {
-            this.asked.add(panelUrl);
-            void this.deps.ask(panelUrl, this.keyName()).then((answer) => {
-                if (answer !== undefined) {
-                    void this.deps.state.update(choice(panelUrl), answer);
-                }
-            });
-        }
-        return chosen === true;
-    }
-
     private keyName(): string {
-        return `VS Code (${this.deps.device})`;
+        return `Pelican VS Code extension - SFTP file access (${this.deps.device})`.slice(0, MAX_KEY_NAME);
     }
 
     private account(api: KeyApi): Promise<string> {
@@ -151,27 +151,79 @@ export class SftpAccess {
         return username;
     }
 
-    private async key(panelUrl: string, api: KeyApi, username: string): Promise<StoredKey> {
+    /** The stored key, which another window may have made. Created and registered when there is none. */
+    private key(panelUrl: string, api: KeyApi, username: string): Promise<StoredKey> {
         let key = this.keys.get(panelUrl);
-        if (!key || (await key.catch(() => undefined))?.username !== username) {
+        if (!key) {
             key = this.loadKey(panelUrl, api, username);
             this.keys.set(panelUrl, key);
-            key.catch(() => this.keys.delete(panelUrl));
+            const done = () => void this.keys.delete(panelUrl);
+            key.then(done, done);
         }
         return key;
     }
 
     private async loadKey(panelUrl: string, api: KeyApi, username: string): Promise<StoredKey> {
-        const stored = await this.stored(panelUrl);
-        if (stored?.username === username) {
-            return stored;
+        let key = await this.stored(panelUrl);
+        if (key?.username !== username) {
+            const pair = generateKey(this.keyName());
+            await this.deps.secrets.store(secret(panelUrl), JSON.stringify({ ...pair, username, registered: false }));
+            // Windows starting together all take the key stored last.
+            await new Promise((resolve) => setTimeout(resolve, this.deps.settleMs ?? 500));
+            key = (await this.stored(panelUrl))!;
         }
-        const pair = generateKey(this.keyName());
-        await api.addSshKey(this.keyName(), pair.publicKey);
-        const key = { privateKey: pair.privateKey, fingerprint: pair.fingerprint, username };
-        await this.deps.secrets.store(secret(panelUrl), JSON.stringify(key));
-        this.deps.log(`Added the SSH key "${this.keyName()}" to your panel account.`);
+        if (key.registered === false) {
+            await this.register(api, key);
+            key = { ...key, registered: true };
+            await this.deps.secrets.store(secret(panelUrl), JSON.stringify(key));
+        }
         return key;
+    }
+
+    private async register(api: KeyApi, key: StoredKey): Promise<void> {
+        try {
+            await api.addSshKey(this.keyName(), key.publicKey!);
+        } catch (error) {
+            // Another window may have added the same key.
+            if ((error as ApiError).status !== 422 || !(await api.sshKeys()).includes(key.fingerprint)) {
+                throw error;
+            }
+            return;
+        }
+        this.deps.log(
+            `Added the SSH key "${this.keyName()}" to your panel account for file access. Sign Out removes it; set pelican.fileAccess to "api" to not use SFTP.`,
+        );
+    }
+
+    /** After a refused sign-in: true when there is a new key to try. */
+    private refused(panelUrl: string, api: KeyApi, username: string, used: string): Promise<boolean> {
+        let repair = this.repairs.get(panelUrl);
+        if (!repair) {
+            repair = this.repair(panelUrl, api, username, used).catch((error: Error) => {
+                this.deps.log(`SFTP key could not be checked (${error.message}).`);
+                return false;
+            });
+            this.repairs.set(panelUrl, repair);
+            const done = () => void this.repairs.delete(panelUrl);
+            repair.then(done, done);
+        }
+        return repair;
+    }
+
+    private async repair(panelUrl: string, api: KeyApi, username: string, used: string): Promise<boolean> {
+        const stored = await this.stored(panelUrl);
+        if (stored && stored.fingerprint !== used) {
+            return true;
+        }
+        // Still listed means the refusal has another cause, such as a missing permission.
+        if (!stored || this.signedOut.has(api) || this.reregistered.has(panelUrl) || (await api.sshKeys()).includes(used)) {
+            return false;
+        }
+        this.reregistered.add(panelUrl);
+        this.deps.log('The SFTP key was removed from your panel account. Adding a new one, once.');
+        await this.deps.secrets.delete(secret(panelUrl));
+        await this.key(panelUrl, api, username);
+        return true;
     }
 
     private async stored(panelUrl: string): Promise<StoredKey | undefined> {

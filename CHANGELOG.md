@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1
+
+- SFTP is set up without asking; `pelican.fileAccess: api` opts out. A key deleted in the panel is added again, once.
+- A workspace crawl is only noted in the Pelican output, and is stopped over SFTP too.
+
 ## 0.8.0
 
 - Files are read and changed over SFTP when possible, which does not use the panel rate limit. Copy, compress and extract still use the API, as does everything when SFTP cannot connect.

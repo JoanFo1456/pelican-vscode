@@ -3,7 +3,7 @@ import { ApiError, FileEntry } from '../src/api';
 import { ListingBudget } from '../src/crawl';
 import { DirectFiles, FilesApi, NotDirect, ServerFileSystem } from '../src/fsCore';
 import { AccessDeps, KeyApi, SftpAccess } from '../src/sftp/access';
-import { generateKey, SftpSession } from '../src/sftp/session';
+import { fingerprint, generateKey, SftpSession } from '../src/sftp/session';
 
 const entry = (name: string, isFile = true): FileEntry => ({ name, size: 2, isFile, isSymlink: false, created: 0, modified: 0 });
 
@@ -78,72 +78,94 @@ describe('files over SFTP', () => {
     });
 });
 
-function access(answer: boolean | undefined = true) {
+function access(secrets = new Map<string, string>(), account: string[] = [], enabled = true) {
     const state = new Map<string, unknown>();
-    const secrets = new Map<string, string>();
+    const log: string[] = [];
     const warnings: string[] = [];
-    const ask = vi.fn(async () => answer);
     const deps: AccessDeps = {
         state: { get: <T>(k: string) => state.get(k) as T | undefined, update: async (k, v) => void state.set(k, v) },
         secrets: { get: async (k) => secrets.get(k), store: async (k, v) => void secrets.set(k, v), delete: async (k) => void secrets.delete(k) },
-        enabled: () => true,
-        ask,
+        enabled: () => enabled,
+        settleMs: 5,
         hostKeyChanged: (node) => warnings.push(node),
-        log: () => {},
+        log: (m) => log.push(m),
         device: 'pc',
     };
     const api = {
         account: vi.fn(async () => ({ username: 'ann' })),
         sftpDetails: vi.fn(async () => ({ host: 'node.example', port: 2022, identifier: 'abcd1234' })),
-        addSshKey: vi.fn(async (_name: string, _key: string) => {}),
-        removeSshKey: vi.fn(async (_print: string) => {}),
+        sshKeys: vi.fn(async () => account),
+        addSshKey: vi.fn(async (_name: string, key: string) => {
+            const print = fingerprint(Buffer.from(key.split(' ')[1]!, 'base64'));
+            if (account.includes(print)) {
+                throw new ApiError('exists', 422);
+            }
+            account.push(print);
+        }),
+        removeSshKey: vi.fn(async (print: string) => void account.splice(account.indexOf(print), 1)),
     };
     const service = new SftpAccess(deps);
     const target = () => (service as unknown as { target(p: string, a: KeyApi, u: string): ReturnType<never> }).target('https://p', api, 'u') as Promise<any>;
-    const settle = () => new Promise((r) => setTimeout(r, 0));
-    return { service, target, api, ask, secrets, warnings, settle };
+    return { service, target, api, secrets, account, warnings, log, state };
 }
 
 describe('SFTP sign-in', () => {
-    it('asks once, then adds one key and keeps the private half in secrets', async () => {
+    it('adds one self-explaining key without asking and keeps the private half in secrets', async () => {
         const t = access();
-        expect(await t.target()).toBeUndefined();
-        await t.settle();
-        const first = await t.target();
-        const second = await t.target();
-        expect(t.ask).toHaveBeenCalledTimes(1);
-        expect(t.ask).toHaveBeenCalledWith('https://p', 'VS Code (pc)');
+        t.state.set('pelican.sftp.use:https://p', false);
+        const [first, second] = await Promise.all([t.target(), t.target()]);
+        const third = await t.target();
         expect(t.api.addSshKey).toHaveBeenCalledTimes(1);
-        expect(t.api.addSshKey.mock.calls[0]![1]).toMatch(/^ssh-ed25519 /);
-        expect(t.api.sftpDetails).toHaveBeenCalledTimes(1);
+        expect(t.api.addSshKey.mock.calls[0]).toEqual([
+            'Pelican VS Code extension - SFTP file access (pc)',
+            expect.stringMatching(/^ssh-ed25519 /),
+        ]);
         expect(first.username).toBe('ann.abcd1234');
-        expect(second.privateKey).toBe(first.privateKey);
+        expect([second.privateKey, third.privateKey]).toEqual([first.privateKey, first.privateKey]);
         expect([...t.secrets.values()].join()).toContain('PRIVATE KEY');
+        expect(t.log.filter((m) => m.includes('Added the SSH key'))).toHaveLength(1);
     });
 
-    it('stays on the API when declined', async () => {
-        const t = access(false);
-        await t.target();
-        await t.settle();
+    it('ends with one key when two windows start together', async () => {
+        const secrets = new Map<string, string>();
+        const account: string[] = [];
+        const [a, b] = [access(secrets, account), access(secrets, account)];
+        const [first, second] = await Promise.all([a.target(), b.target()]);
+        expect(first.privateKey).toBe(second.privateKey);
+        expect(account).toHaveLength(1);
+    });
+
+    it('stays on the API when the setting says so', async () => {
+        const t = access(undefined, [], false);
         expect(await t.target()).toBeUndefined();
         expect(t.api.addSshKey).not.toHaveBeenCalled();
     });
 
-    it('removes the key on sign out', async () => {
+    it('adds a deleted key again only once a session', async () => {
+        const t = access();
+        const first = await t.target();
+        expect(await first.refused()).toBe(false);
+        t.account.length = 0;
+        expect(await first.refused()).toBe(true);
+        const second = await t.target();
+        expect(second.privateKey).not.toBe(first.privateKey);
+        t.account.length = 0;
+        expect(await second.refused()).toBe(false);
+        expect(t.api.addSshKey).toHaveBeenCalledTimes(2);
+    });
+
+    it('removes the key on sign out and makes no new one', async () => {
         const t = access();
         await t.target();
-        await t.settle();
-        await t.target();
-        const stored = JSON.parse([...t.secrets.values()][0]!);
         await t.service.signOut('https://p', t.api);
-        expect(t.api.removeSshKey).toHaveBeenCalledWith(stored.fingerprint);
+        expect(await t.target()).toBeUndefined();
+        expect(t.account).toEqual([]);
         expect(t.secrets.size).toBe(0);
+        expect(t.api.addSshKey).toHaveBeenCalledTimes(1);
     });
 
     it('pins a node to its first host key', async () => {
         const t = access();
-        await t.target();
-        await t.settle();
         const target = await t.target();
         expect(target.trust('first')).toBe(true);
         expect(target.trust('first')).toBe(true);

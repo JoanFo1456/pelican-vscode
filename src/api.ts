@@ -195,6 +195,12 @@ export class PelicanApi {
         return { host: String(alias || ip), port: Number(port), identifier: String(body.attributes.identifier) };
     }
 
+    /** Fingerprints of the account's SSH keys. */
+    async sshKeys(): Promise<string[]> {
+        const body = await this.json<{ data: { attributes: { fingerprint: string } }[] }>('GET', '/account/ssh-keys');
+        return body.data.map(({ attributes }) => String(attributes.fingerprint));
+    }
+
     async addSshKey(name: string, publicKey: string): Promise<void> {
         await this.request('POST', '/account/ssh-keys', { json: { name, public_key: publicKey } });
     }

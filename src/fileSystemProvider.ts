@@ -22,7 +22,6 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
     /** Addresses VS Code has read, so Refresh can tell it to read them again. */
     private readonly seen = new Map<string, vscode.Uri>();
     private readonly budgets = new WeakMap<PelicanApi, ListingBudget>();
-    private notified = false;
     sftp: SftpAccess | undefined;
 
     constructor(
@@ -194,16 +193,12 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
     }
 
     private crawling(server: string, { count, ms, samples }: Crawl): void {
+        // The output only: this is not something the user did.
         this.report(
             `Something is reading every folder of ${server}: ${count} folders in ${(ms / 1000).toFixed(1)}s, ` +
-                `for example ${samples.map((path) => plainText(path)).join(', ')}. Large folders are skipped until it stops.`,
+                `for example ${samples.map((path) => plainText(path)).join(', ')}. Large folders are skipped until it stops; ` +
+                `expanding one again loads it.`,
         );
-        if (!this.notified) {
-            this.notified = true;
-            void vscode.window.showInformationMessage(
-                'Pelican: an extension or feature is reading every folder of a server. Large folders are skipped for now to protect your rate limit; expand one again to load it. See the Pelican output.',
-            );
-        }
     }
 
     private async run<T>(uri: vscode.Uri, operation: (location: Location) => Promise<T>): Promise<T> {

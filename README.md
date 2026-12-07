@@ -33,7 +33,7 @@ Wings only accepts console connections from the panel's address. Enter the same 
 
 ## SFTP
 
-The first time you open files of a panel, the extension asks whether to use SFTP. If you agree it creates a key, keeps the private half in VS Code's secret storage and adds the public half to your panel account as "VS Code (computer)". It never asks for your password. Sign Out removes the key from the account.
+Files are reached over SFTP. For this the extension creates a key, keeps the private half in VS Code's secret storage and adds the public half to your panel account as "Pelican VS Code extension - SFTP file access (computer)". It never asks for your password. Sign Out removes the key from the account. If you delete the key in the panel, a new one is added once; to not use SFTP, set `pelican.fileAccess` to `api`.
 
 Browsing, reading, saving, renaming, deleting and creating folders then go to the node. Copy, compress, extract and transfers between servers use the API. If SFTP cannot connect, you lack the SFTP permission, or an operation is refused without a reason, the API is used. The **Pelican** output shows which route is used. Set `pelican.fileAccess` to `api` to never use SFTP.
 
@@ -45,7 +45,9 @@ Saves rewrite the file in place, as the panel does, so its permissions are kept.
 
 The panel allows 256 requests a minute per user, shared with your browser. Some extensions read every folder of a workspace, so this extension limits folder listings and file opens to a burst of 30 and then one a second, newest first. Saves and commands are not held back.
 
-When many folders are read within seconds, folders named in `pelican.crawlSkip` and folders three or more levels deep are not read until it stops. Expanding such a folder again loads it. The **Pelican** output shows when this happens. VS Code does not tell an extension who is asking; to find the culprit use **Help: Start Extension Bisect**.
+When many folders are read within seconds, folders named in `pelican.crawlSkip` and folders three or more levels deep are not read until it stops. Expanding such a folder again loads it. The **Pelican** output shows when this happens.
+
+A known cause is VS Code's built-in **JS/TS Chat Features** extension, which reads every folder of a trusted workspace while telemetry is on. To stop it, disable that extension (search `@builtin JS/TS Chat Features` in the Extensions view) or turn telemetry off.
 
 ## AI access
 

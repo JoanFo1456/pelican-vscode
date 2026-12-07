@@ -12,6 +12,8 @@ export interface SftpTarget {
     privateKey: string;
     /** False refuses the node. */
     trust(fingerprint: string): boolean;
+    /** Called when sign-in is refused. True to try once more. */
+    refused?(): Promise<boolean>;
 }
 
 export interface SessionOptions {
@@ -219,7 +221,7 @@ export class SftpSession implements DirectFiles {
         return this.connection;
     }
 
-    private async open(): Promise<{ client: Client; sftp: SFTPWrapper }> {
+    private async open(again = false): Promise<{ client: Client; sftp: SFTPWrapper }> {
         if (Date.now() < this.blockedUntil) {
             throw new NotDirect('SFTP failed recently.');
         }
@@ -261,7 +263,11 @@ export class SftpSession implements DirectFiles {
             return { client, sftp };
         } catch (error) {
             client.end();
-            const refused = untrusted || (error as { level?: string }).level === 'client-authentication';
+            const rejected = (error as { level?: string }).level === 'client-authentication';
+            if (rejected && !again && (await target.refused?.())) {
+                return this.open(true);
+            }
+            const refused = untrusted || rejected;
             this.blockedUntil = Date.now() + (refused ? REFUSED_RETRY_MS : RETRY_MS);
             const reason = untrusted ? 'the host key changed' : (error as Error).message;
             this.options.log(`SFTP to ${target.host}:${target.port} failed (${reason}); using the API.`);
