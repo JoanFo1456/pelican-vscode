@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to attach the extension to (optional)
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -11,6 +16,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,7 +31,7 @@ jobs:
         with:
           name: pelican-servers
           path: '*.vsix'
-      - if: github.event_name == 'release'
+      - if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" *.vsix --clobber
+        run: gh release upload "$TAG" *.vsix --clobber
