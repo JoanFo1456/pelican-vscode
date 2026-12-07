@@ -2,7 +2,7 @@
   "name": "pelican-servers",
   "displayName": "Pelican Servers (unofficial)",
   "description": "Edit Pelican Panel game server files as a VS Code workspace and use the server console in the terminal.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "JoanFo",
   "license": "AGPL-3.0-or-later",
   "private": true,
@@ -18,7 +18,7 @@
     "minecraft"
   ],
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.95.0"
   },
   "main": "./dist/extension.js",
   "extensionKind": [
@@ -34,7 +34,8 @@
   "activationEvents": [
     "onFileSystem:pelican",
     "onUri",
-    "onTerminalProfile:pelican.console"
+    "onTerminalProfile:pelican.console",
+    "onStartupFinished"
   ],
   "contributes": {
     "viewsContainers": {
@@ -159,6 +160,21 @@
       {
         "command": "pelican.copyPath",
         "title": "Copy Server Path",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.enableAi",
+        "title": "Enable AI Access",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.disableAi",
+        "title": "Disable AI Access",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.copyClaudeSetup",
+        "title": "Copy Claude Code Setup",
         "category": "Pelican"
       }
     ],
@@ -367,7 +383,64 @@
           "icon": "server"
         }
       ]
-    }
+    },
+    "configuration": {
+      "title": "Pelican",
+      "properties": {
+        "pelican.ai.port": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 65535,
+          "scope": "application",
+          "description": "Port of the local MCP server for AI access. 0 picks a free port once and keeps it."
+        }
+      }
+    },
+    "languageModelTools": [
+      {
+        "name": "pelican_search",
+        "toolReferenceName": "pelican_search",
+        "displayName": "Search Pelican API",
+        "canBeReferencedInPrompt": true,
+        "when": "pelican.aiEnabled",
+        "modelDescription": "Search the operations of the Pelican game server panel API. Returns method, path, query and body of matches.",
+        "userDescription": "Search Pelican API",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Words such as \"backup create\""
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      },
+      {
+        "name": "pelican_execute",
+        "toolReferenceName": "pelican_execute",
+        "displayName": "Run Pelican script",
+        "canBeReferencedInPrompt": true,
+        "when": "pelican.aiEnabled",
+        "modelDescription": "Run a JavaScript async function against the signed-in Pelican game server panel. It can change and delete server data. Available: pelican.request(method, path, {query, body, panel}), pelican.servers(), pelican.listFiles(uuid, dir), pelican.readFile(uuid, path), pelican.writeFile(uuid, path, text), console.log. Paths are relative to /api/client; use pelican_search. Nothing else exists.",
+        "userDescription": "Run Pelican script",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "description": "A JavaScript async function"
+            }
+          },
+          "required": [
+            "code"
+          ]
+        }
+      }
+    ]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -377,11 +450,13 @@
     "package": "npx @vscode/vsce package --no-dependencies --allow-missing-repository"
   },
   "dependencies": {
+    "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
+    "quickjs-emscripten-core": "^0.32.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
-    "@types/vscode": "^1.90.0",
+    "@types/vscode": "~1.95.0",
     "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3",

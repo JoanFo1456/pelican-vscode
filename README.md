@@ -31,6 +31,25 @@ Your computer must be able to reach both the panel and the node (Wings) address 
 
 Wings only accepts console connections from the panel's address. Enter the same panel URL you use in the browser. If the console is refused, an administrator has to make sure that address is the one in the node's `remote` setting or is listed in its `allowed_origins`.
 
+## AI access
+
+Off by default. **Pelican: Enable AI Access** lets AI tools work with your panels; **Pelican: Disable AI Access** turns it off. This extension shows no further permission prompts: your AI client's own permissions are the control, and what your API key may do is the limit. **Results, including file contents, go to your AI provider.**
+
+There are two tools:
+
+- `search`: finds operations of the client API.
+- `execute`: runs a short JavaScript function written by the AI, with a `pelican` object (`request`, `servers`, `listFiles`, `readFile`, `writeFile`). It is marked as destructive, so clients can ask before running it.
+
+Use them from Copilot chat (VS Code language model tools), or from Claude Code and other MCP clients: run **Pelican: Copy Claude Code Setup** and run the copied `claude mcp add ...` command in a terminal. It contains a secret token. VS Code must be running. The port stays the same (setting `pelican.ai.port`); with several windows, one of them serves.
+
+Safety:
+
+- Scripts run in QuickJS compiled to WebAssembly, a separate JavaScript engine. They cannot reach your computer: no `require`, `process`, files or network, only the `pelican` object.
+- Scripts never see your API key. API and SSH key endpoints, account changes, and endpoints that hand out access tokens or signed links are refused.
+- Limits: 60 seconds, 2 seconds of uninterrupted computing, 64 MiB, 100 requests, capped output. Requests share your panel rate limit.
+- The server listens on 127.0.0.1 only, requires the token, and refuses requests from web pages.
+- Every request is listed in the **Pelican** output.
+
 ## Open in VS Code
 
 With the `vscode-open` plugin enabled on the panel, a server's console and file pages have an **Open in VS Code** button. If you are not signed in to that panel yet, VS Code asks you to confirm its address, then receives a new API key (listed in your profile as "VS Code") using a one-time code that expires after 60 seconds. No key needs to be copied. VS Code shows the account and server before keeping the key, and deletes it if you decline. The key is named after your computer, and an earlier one created this way on it is deleted. From the file editor the file is opened too, and from the file list the folder.

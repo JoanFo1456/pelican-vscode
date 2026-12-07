@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import * as vscode from 'vscode';
 import { ApiError, deviceLabel, exchangeCode, isInsecureRemote, normalizePanelUrl, PelicanApi, plainText, PowerSignal } from './api';
+import { registerAiAccess } from './ai/access';
 import { registerFileCommands } from './fileCommands';
 import { PelicanFileSystemProvider } from './fileSystemProvider';
 import { StateMonitor } from './monitor';
@@ -417,6 +418,7 @@ export function activate(context: vscode.ExtensionContext): void {
     );
     resumeOpen();
     watchFolders();
+    registerAiAccess(context, panels, log);
 }
 
 async function signIn(panels: Panels): Promise<void> {

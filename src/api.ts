@@ -49,6 +49,7 @@ export interface ApiOptions {
 }
 
 const MAX_ATTEMPTS = 3;
+const MAX_RAW_CHARS = 2 * 1024 * 1024;
 /** Panel requests wait out a rate limit instead of failing. */
 const MAX_PANEL_ATTEMPTS = 6;
 const MAX_CONCURRENT = 4;
@@ -274,6 +275,33 @@ export class PelicanApi {
         const form = new FormData();
         form.append('files', content, name);
         await this.node(url.toString(), { method: 'POST', body: form }, signal);
+    }
+
+    /** Any client API call, for AI scripts. A string body is sent as it is. */
+    async raw(
+        method: string,
+        path: string,
+        options: { query?: Record<string, string>; body?: unknown; signal?: AbortSignal } = {},
+    ): Promise<unknown> {
+        const text = typeof options.body === 'string';
+        const response = await this.request(method, path, {
+            query: options.query,
+            bytes: text ? new TextEncoder().encode(options.body as string) : undefined,
+            json: text ? undefined : options.body,
+            signal: options.signal,
+        });
+        const content = await response.text();
+        if (content.length > MAX_RAW_CHARS) {
+            throw new ApiError('The answer is too large for a script.', response.status);
+        }
+        if (!response.headers.get('Content-Type')?.includes('json')) {
+            return content;
+        }
+        try {
+            return JSON.parse(content);
+        } catch {
+            return content;
+        }
     }
 
     /** Returns the name of the archive, which is written to `root`. */

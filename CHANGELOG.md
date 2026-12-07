@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- AI access (off by default): `search` and `execute` tools over a local MCP server and as VS Code language model tools.
+- Requires VS Code 1.95 or newer.
+
 ## 0.6.0
 
 - "Pelican Console" terminal profile.
