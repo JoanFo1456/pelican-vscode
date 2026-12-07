@@ -74,7 +74,24 @@ describe('ConsoleSession', () => {
         expect(socket.sent[0]!.args).toEqual(['token1']);
         expect(t.origins).toEqual(['http://panel']);
         expect(t.output).toEqual(['hello']);
-        expect(t.notices.join()).not.toContain('token1');
+        expect(t.notices).toEqual([]);
+    });
+
+    it('prints only problems, without repeating them on each retry', async () => {
+        const t = setup();
+        const socket = await t.connect();
+        socket.receive('status', 'starting');
+        socket.receive('install started');
+        socket.receive('install completed');
+        socket.receive('status', 'running');
+        expect(t.notices).toEqual([]);
+        socket.emit('close', 1006);
+        for (let i = 1; i < 12; i++) {
+            await vi.advanceTimersByTimeAsync(30_000);
+            t.sockets[i]?.emit('error', new Error('refused'));
+            t.sockets[i]?.emit('close', 1006);
+        }
+        expect(t.notices).toEqual(['Disconnected.', 'Connection error (refused).', 'Not connected. Press Enter to try again.']);
     });
 
     it('refreshes the token on the same socket', async () => {

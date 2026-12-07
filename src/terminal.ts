@@ -35,7 +35,6 @@ export function openConsole(api: PelicanApi, uuid: string, name: string, onStatu
                     status: onStatus,
                 },
             });
-            editor.print(`\x1b[36m[Pelican] Console of ${sanitize(name)}. Input goes to the game server, not to a shell.`);
             session.start();
         },
         close: () => {

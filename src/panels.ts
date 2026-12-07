@@ -1,13 +1,9 @@
 import * as vscode from 'vscode';
-import { PelicanApi } from './api';
+import { panelId, PelicanApi } from './api';
+
+export { panelId };
 
 const STORE = 'pelican.panels';
-
-/** The URI authority that identifies a panel in pelican:// addresses. */
-export function panelId(panelUrl: string): string {
-    const url = new URL(panelUrl);
-    return (url.host + url.pathname.replace(/\/+$/, '').replaceAll('/', '+')).toLowerCase();
-}
 
 /** Signed-in panels. URLs live in global state, API keys only in SecretStorage. */
 export class Panels {

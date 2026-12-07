@@ -2,14 +2,17 @@
 
 Edit the files of your [Pelican Panel](https://pelican.dev) game servers as a VS Code workspace, and use their consoles in the VS Code terminal. This is an unofficial extension; it is not affiliated with or endorsed by the Pelican project.
 
-It uses only the panel's client API and the Wings console websocket. Nothing needs to be installed or changed on the panel or on Wings.
+It uses the panel's client API and the Wings console websocket. Nothing needs to be installed or changed on the panel or on Wings; the optional `vscode-open` panel plugin only adds the **Open in VS Code** button.
 
 ## Features
 
 - **Pelican** view in the activity bar listing your servers and their state.
 - **Open Files** adds a server as a workspace folder (`pelican://...`): browse, edit, create, rename, copy and delete.
 - **Open Console** shows live output and sends commands, with line editing and history.
-- **Start, Restart, Stop, Kill** (Kill asks for confirmation).
+- **Start, Restart, Stop** as buttons on each server in the view, shown according to its state; **Kill** is in the right-click menu and asks for confirmation.
+- All of these, plus Open Files and Open Console, are in the command palette (**Pelican: ...**). They ask which server, with the one of the current console or file listed first.
+- While a console is focused, a status bar item shows the server and opens a power menu (**Pelican: Power...**).
+- **Open in VS Code** from the panel, if it has the `vscode-open` plugin.
 - Several panels can be signed in at once.
 
 ## Setup
@@ -22,6 +25,12 @@ The key is stored in VS Code's secret storage, never in settings or logs. The ex
 Your computer must be able to reach both the panel and the node (Wings) address and port, the same as a browser using the panel. Downloads, large uploads and the console connect to the node directly.
 
 Wings only accepts console connections from the panel's address. Enter the same panel URL you use in the browser. If the console is refused, an administrator has to make sure that address is the one in the node's `remote` setting or is listed in its `allowed_origins`.
+
+## Open in VS Code
+
+With the `vscode-open` plugin enabled on the panel, a server's console and file pages have an **Open in VS Code** button. If you are not signed in to that panel yet, VS Code asks you to confirm its address, then receives a new API key (listed in your profile as "VS Code") using a one-time code that expires after 60 seconds. No key needs to be copied.
+
+Any website can create such a link. Only confirm if you just clicked the button yourself, on the address shown. Links to panels without HTTPS are refused, except on `localhost` and `127.0.0.1`.
 
 ## Permissions
 

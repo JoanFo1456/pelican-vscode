@@ -69,6 +69,47 @@ export function isInsecureRemote(panelUrl: string): boolean {
     return url.protocol === 'http:' && !local;
 }
 
+/** The URI authority that identifies a panel in pelican:// addresses. */
+export function panelId(panelUrl: string): string {
+    const url = new URL(panelUrl);
+    return (url.host + url.pathname.replace(/\/+$/, '').replaceAll('/', '+')).toLowerCase();
+}
+
+/** Trades a one-time code from the panel's "Open in VS Code" button for a new API key. */
+export async function exchangeCode(
+    panelUrl: string,
+    server: string,
+    code: string,
+    fetchImpl: typeof fetch = fetch,
+): Promise<{ apiKey: string; username: string }> {
+    let response: Response;
+    try {
+        // Never retried or redirected: the code works once and belongs to this panel only.
+        response = await fetchImpl(`${panelUrl}/vscode-open/exchange`, {
+            method: 'POST',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ server, code }),
+            redirect: 'error',
+            signal: AbortSignal.timeout(API_TIMEOUT_MS),
+        });
+    } catch (error) {
+        const cause = (error as { cause?: { code?: string } }).cause;
+        throw new ApiError(`Could not reach the panel (${cause?.code ?? (error as Error).name}).`, 0);
+    }
+    if (response.status === 404) {
+        throw new ApiError('This panel does not have the "Open in VS Code" plugin enabled.', 404);
+    }
+    if (!response.ok) {
+        const body = (await response.json().catch(() => undefined)) as { errors?: { detail?: string }[] } | undefined;
+        throw new ApiError(body?.errors?.[0]?.detail ?? `The panel returned an error (HTTP ${response.status}).`, response.status);
+    }
+    const body = (await response.json().catch(() => undefined)) as { api_key?: unknown; username?: unknown } | undefined;
+    if (typeof body?.api_key !== 'string' || !body.api_key.startsWith('pacc_')) {
+        throw new ApiError('The panel did not return an API key.', response.status);
+    }
+    return { apiKey: body.api_key, username: String(body.username ?? '') };
+}
+
 export class PelicanApi {
     private readonly fetchImpl: typeof fetch;
     private readonly sleep: (ms: number) => Promise<void>;
@@ -101,20 +142,17 @@ export class PelicanApi {
                 data: { attributes: Record<string, unknown> }[];
                 meta?: { pagination?: { total_pages?: number } };
             }>('GET', '', { query: { per_page: '100', page: String(page) } });
-            for (const { attributes: a } of body.data) {
-                servers.push({
-                    uuid: String(a.uuid),
-                    identifier: String(a.identifier),
-                    name: String(a.name),
-                    node: String(a.node),
-                    status: typeof a.status === 'string' ? a.status : null,
-                    suspended: a.is_suspended === true,
-                });
-            }
+            servers.push(...body.data.map(({ attributes }) => serverInfo(attributes)));
             if (page >= (body.meta?.pagination?.total_pages ?? 1)) {
                 return servers;
             }
         }
+    }
+
+    /** Also finds servers that an administrator can access but that are not in their own list. */
+    async server(uuid: string): Promise<ServerInfo> {
+        const body = await this.json<{ attributes: Record<string, unknown> }>('GET', server(uuid));
+        return serverInfo(body.attributes);
     }
 
     async serverState(uuid: string): Promise<string> {
@@ -264,6 +302,17 @@ interface RequestOptions {
     query?: Record<string, string>;
     json?: unknown;
     bytes?: Uint8Array;
+}
+
+function serverInfo(a: Record<string, unknown>): ServerInfo {
+    return {
+        uuid: String(a.uuid),
+        identifier: String(a.identifier),
+        name: String(a.name),
+        node: String(a.node),
+        status: typeof a.status === 'string' ? a.status : null,
+        suspended: a.is_suspended === true,
+    };
 }
 
 function server(uuid: string): string {

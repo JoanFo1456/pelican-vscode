@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ServerInfo } from './api';
 import { panelId, Panels } from './panels';
+import { serverContext } from './servers';
 
 export interface PanelNode {
     kind: 'panel';
@@ -70,7 +71,7 @@ export class ServerTree implements vscode.TreeDataProvider<Node> {
         const state = node.server.suspended ? 'suspended' : (node.server.status ?? node.state ?? 'unknown');
         const item = new vscode.TreeItem(node.server.name);
         item.id = `${node.panel}/${node.server.uuid}`;
-        item.contextValue = 'server';
+        item.contextValue = serverContext(state);
         item.description = state;
         item.tooltip = `${node.server.name}\n${node.server.identifier} on ${node.server.node}\n${state}`;
         const color = state === 'running' ? 'testing.iconPassed' : state === 'starting' || state === 'stopping' ? 'charts.yellow' : undefined;

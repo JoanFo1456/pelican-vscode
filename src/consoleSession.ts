@@ -17,7 +17,7 @@ export type SocketFactory = (url: string, origin: string) => Socket;
 export interface ConsoleHandlers {
     /** Text produced by the server. May contain escape sequences. */
     output(line: string): void;
-    /** Messages from the extension itself. */
+    /** Problems reported by the extension or Wings. */
     notice(text: string): void;
     status(state: string): void;
 }
@@ -48,6 +48,8 @@ export class ConsoleSession {
     private failures = 0;
     private jwtErrors = 0;
     private state = '';
+    /** Connection problems already shown, so retries do not repeat them. */
+    private readonly reported = new Set<string>();
     private reconnectTimer?: ReturnType<typeof setTimeout>;
     private pingTimer?: ReturnType<typeof setInterval>;
     private commandTimer?: ReturnType<typeof setTimeout>;
@@ -68,6 +70,7 @@ export class ConsoleSession {
         }
         this.stopped = false;
         this.failures = 0;
+        this.reported.clear();
         void this.connect();
     }
 
@@ -103,7 +106,7 @@ export class ConsoleSession {
             }
             this.open(url, token);
         } catch (error) {
-            this.notice((error as Error).message);
+            this.problem((error as Error).message);
             const status = error instanceof ApiError ? error.status : 0;
             if (status === 401 || status === 403 || status === 404) {
                 this.giveUp();
@@ -150,22 +153,25 @@ export class ConsoleSession {
                 return;
             }
             if (/response: 403/.test(error.message)) {
-                this.notice(`Wings refused the connection. Its panel URL or allowed_origins must include ${this.options.origin}.`);
+                this.problem(`Wings refused the connection. Its panel URL or allowed_origins must include ${this.options.origin}.`);
             } else {
                 // The socket URL is left out of messages on purpose.
-                this.notice(`Connection error (${(error as { code?: string }).code ?? error.message}).`);
+                this.problem(`Connection error (${(error as { code?: string }).code ?? error.message}).`);
             }
         });
         socket.on('close', (code) => {
             if (!current()) {
                 return;
             }
+            const wasConnected = this.authenticated;
             this.dropSocket();
             if (code === 4409) {
                 this.notice('The server is suspended.');
                 this.giveUp();
             } else {
-                this.notice('Disconnected.');
+                if (wasConnected) {
+                    this.notice('Disconnected.');
+                }
                 this.scheduleReconnect();
             }
         });
@@ -188,7 +194,7 @@ export class ConsoleSession {
                 if (!this.authenticated) {
                     this.authenticated = true;
                     this.failures = 0;
-                    this.notice('Connected.');
+                    this.reported.clear();
                     this.send('send logs');
                 }
                 break;
@@ -203,15 +209,8 @@ export class ConsoleSession {
             case 'status':
                 if (text !== this.state) {
                     this.state = text;
-                    this.notice(`Server is ${text}.`);
                     this.options.handlers.status(text);
                 }
-                break;
-            case 'install started':
-                this.notice('Installation started.');
-                break;
-            case 'install completed':
-                this.notice('Installation completed.');
                 break;
             case 'token expiring':
             case 'token expired':
@@ -313,7 +312,6 @@ export class ConsoleSession {
         }
         const backoff = Math.min(30, 2 ** (this.failures - 1));
         const seconds = Math.max(backoff, retryAfter ?? 0);
-        this.notice(`Reconnecting in ${seconds}s.`);
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = setTimeout(() => void this.connect(), seconds * 1000);
     }
@@ -321,7 +319,14 @@ export class ConsoleSession {
     private giveUp(): void {
         this.stopped = true;
         clearTimeout(this.reconnectTimer);
-        this.notice('Press Enter to try again.');
+        this.notice('Not connected. Press Enter to try again.');
+    }
+
+    private problem(text: string): void {
+        if (!this.reported.has(text)) {
+            this.reported.add(text);
+            this.notice(text);
+        }
     }
 
     private notice(text: string): void {
