@@ -47,7 +47,7 @@ The panel allows 256 requests a minute per user, shared with your browser. Some 
 
 When many folders are read within seconds, folders named in `pelican.crawlSkip` and folders three or more levels deep are not read until it stops. Expanding such a folder again loads it. The **Pelican** output shows when this happens.
 
-A known cause is VS Code's built-in **JS/TS Chat Features** extension, which reads every folder of a trusted workspace while telemetry is on. To stop it, disable that extension (search `@builtin JS/TS Chat Features` in the Extensions view) or turn telemetry off. The extension offers to show it when this happens.
+A known cause is VS Code's built-in **JS/TS Chat Features** extension, which reads every folder of a trusted workspace while telemetry is on. To stop it for the server folder only, search `@builtin jsts-chat-features` in the Extensions view and choose **Disable (Workspace)** from its gear menu. Turning telemetry off also stops it. The extension offers to show it when this happens.
 
 ## AI access
 

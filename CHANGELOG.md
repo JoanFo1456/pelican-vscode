@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3
+
+- The crawl notification explains how to disable the cause for this workspace only.
+
 ## 0.8.2
 
 - When VS Code's built-in JS/TS Chat Features is the likely cause of a crawl, a notification offers to show it so you can disable it.

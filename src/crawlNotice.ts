@@ -5,6 +5,8 @@ export const CRAWLER_ID = 'TypeScriptTeam.jsts-chat-features';
 /** Searches the local built-ins: opening by id looks in the Marketplace, which does not serve built-ins. */
 export const CRAWLER_QUERY = '@builtin jsts-chat-features';
 const SILENCED = 'pelican.crawlNotice.never';
+/** No command disables one extension, so the user does it there; the button must not promise more. */
+const SHOW = 'Open to Disable (Workspace)';
 
 export interface NoticeDeps {
     /** Installed, enabled, and in the conditions under which it scans. */
@@ -23,12 +25,12 @@ export function crawlNotice(deps: NoticeDeps): () => Promise<void> {
         }
         shown = true;
         const answer = await deps.ask(
-            'VS Code\'s built-in "JS/TS Chat Features" is reading every folder of your server. You can disable it from the Extensions view.',
-            'Show Extension',
+            'VS Code\'s built-in "JS/TS Chat Features" is reading every folder of your server. To stop it here only, open it and choose "Disable (Workspace)" from its gear menu.',
+            SHOW,
             'Keep It',
             "Don't Ask Again",
         );
-        if (answer === 'Show Extension') {
+        if (answer === SHOW) {
             await deps.showExtension(CRAWLER_QUERY);
         } else if (answer === "Don't Ask Again") {
             await deps.state.update(SILENCED, true);

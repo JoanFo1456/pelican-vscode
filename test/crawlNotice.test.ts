@@ -20,12 +20,13 @@ describe('crawl notice', () => {
         await t.notice();
         expect(t.ask).toHaveBeenCalledTimes(1);
         expect(t.ask.mock.calls[0]![0]).toContain('JS/TS Chat Features');
-        expect(t.ask.mock.calls[0]!.slice(1)).toEqual(['Show Extension', 'Keep It', "Don't Ask Again"]);
+        expect(t.ask.mock.calls[0]!.slice(1)).toEqual(['Open to Disable (Workspace)', 'Keep It', "Don't Ask Again"]);
+        expect(t.ask.mock.calls[0]![0]).toContain('"Disable (Workspace)"');
         expect(t.showExtension).not.toHaveBeenCalled();
     });
 
     it('shows the built-in extension on request', async () => {
-        const t = setup('Show Extension');
+        const t = setup('Open to Disable (Workspace)');
         await t.notice();
         expect(t.showExtension).toHaveBeenCalledWith('@builtin jsts-chat-features');
     });
