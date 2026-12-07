@@ -10,7 +10,6 @@ export interface ServerTarget extends ServerRef {
 const KNOWN_STATES = ['offline', 'starting', 'running', 'stopping'];
 const BLOCKED_STATES = ['suspended', 'installing', 'install_failed', 'reinstall_failed', 'restoring_backup'];
 
-/** The inline power buttons in package.json depend on these values. */
 export function serverContext(state: string): string {
     if (BLOCKED_STATES.includes(state)) {
         return 'server.blocked';

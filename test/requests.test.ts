@@ -143,7 +143,6 @@ describe('rate limit', () => {
     });
 
     it('does not spend its retries at once when the panel says to wait 0 seconds', async () => {
-        // Seen from a real panel in the last second of its rate limit window.
         const zero = () => Response.json({}, { status: 429, headers: { 'Retry-After': '0' } });
         const answers = [zero(), zero(), zero(), account()];
         const sleep = vi.fn(async (_ms: number) => {});

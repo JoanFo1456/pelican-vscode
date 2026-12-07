@@ -1,4 +1,3 @@
-// The panel rate limit (256 a minute) is shared with the browser, and VS Code does not say who asks for a listing.
 
 export type Priority = 'open' | 'browse';
 

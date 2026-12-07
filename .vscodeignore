@@ -10,3 +10,7 @@ package-lock.json
 media/icon.svg
 *.vsix
 .github/**
+.claude/**
+docs/**
+.superpowers/**
+CLAUDE.md

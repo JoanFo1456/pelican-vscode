@@ -1,7 +1,6 @@
 const PROMPT = '> ';
 const CLEAR_LINE = '\r\x1b[2K';
 
-/** Game output is untrusted: players can influence it, and terminals act on some escape sequences. */
 export function sanitize(text: string): string {
     return text
         .replace(/\x1b\[[0-9;:]*m|\x1b(?:[\]P_^X][\s\S]*?(?:\x07|\x1b\\|$)|\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])?/g, (sequence) =>

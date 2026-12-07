@@ -71,7 +71,6 @@ export class SftpAccess {
     }
 
     async signOut(panelUrl: string, api: KeyApi | undefined): Promise<void> {
-        // Nothing may create a new key while this one is being removed.
         if (api) {
             this.signedOut.add(api);
         }
@@ -204,7 +203,6 @@ export class SftpAccess {
         if (stored && stored.fingerprint !== used) {
             return true;
         }
-        // Still listed means the refusal has another cause, such as a missing permission.
         if (!stored || this.signedOut.has(api) || this.reregistered.has(panelUrl) || (await api.sshKeys()).includes(used)) {
             return false;
         }
@@ -220,7 +218,6 @@ export class SftpAccess {
         return text ? (JSON.parse(text) as StoredKey) : undefined;
     }
 
-    /** Host keys are trusted on first use and must not change afterwards. */
     private trust(node: string, print: string): boolean {
         const known = this.deps.state.get<Record<string, string>>(HOST_KEYS) ?? {};
         if (!known[node]) {

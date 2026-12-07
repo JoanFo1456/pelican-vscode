@@ -44,7 +44,6 @@ type Urgency = Priority | 'now';
 export const PANEL_WRITE_LIMIT = 4 * 1024 * 1024;
 export const MAX_READ_SIZE = 100 * 1024 * 1024;
 
-/** VS Code probes the same missing files over and over. */
 const ABSENT_MS = 60_000;
 
 const MAX_CACHED_FILE = 1024 * 1024;
@@ -67,7 +66,6 @@ export function normalizePath(path: string): string {
     return `/${parts.join('/')}`;
 }
 
-/** Server files must not configure the user's VS Code or AI tools, which can start programs. */
 export function isEditorConfig(path: string): boolean {
     return normalizePath(path)
         .split('/')
@@ -145,7 +143,6 @@ export class ServerFileSystem {
                 throw new FsError('Unavailable', `${directory} was not read because something is reading every folder. Expand it again to load it.`);
             }
             const entry = await this.require(directory, 'browse');
-            // A symlink may point at a directory; let the node decide.
             if (entry.isFile && !entry.isSymlink) {
                 throw new FsError('FileNotADirectory', `${directory} is not a directory.`);
             }
@@ -238,7 +235,6 @@ export class ServerFileSystem {
             }
             const entry = await this.require(source);
             await this.requireDirectory(dirname(target));
-            // One at a time: the name Wings picks is found by comparing listings.
             const run = this.copyQueue.then(() => this.replace(target, options.overwrite, () => this.copyEntry(entry, source, target)));
             this.copyQueue = run.catch(() => undefined);
             await run;
@@ -336,7 +332,6 @@ export class ServerFileSystem {
 
     private async sendThroughPanel(file: string, content: Uint8Array): Promise<void> {
         const name = basename(file);
-        // Multipart headers cannot carry these characters faithfully.
         const uploadable = !/["\r\n]/.test(name);
         if (content.byteLength <= PANEL_WRITE_LIMIT || !uploadable) {
             try {

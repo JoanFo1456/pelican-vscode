@@ -31,7 +31,6 @@ export function consoleOptions(
 
     const pty: vscode.Pseudoterminal = {
         onDidWrite: written.event,
-        // VS Code drops output written before open().
         open: (size) => {
             if (size) {
                 editor.resize(size.columns);

@@ -1,4 +1,3 @@
-// Wings chroots the SFTP session to the server's folder.
 import { createHash } from 'node:crypto';
 import { Client, SFTPWrapper, Stats, utils } from 'ssh2';
 import { ApiError, FileEntry } from '../api';
@@ -34,12 +33,10 @@ const MODE_LINK = 0o120000;
 
 export const fingerprint = (publicKey: Buffer) => createHash('sha256').update(publicKey).digest('base64').replace(/=+$/, '');
 
-/** The panel cannot delete a key whose fingerprint contains "/". */
 export function generateKey(comment: string): { privateKey: string; publicKey: string; fingerprint: string } {
     for (;;) {
         const pair = utils.generateKeyPairSync('ed25519', { comment });
         const parsed = utils.parseKey(pair.private);
-        // ssh2 drops a leading zero byte of the public key, making about 1 key in 256 unusable.
         if (parsed instanceof Error || parsed.getPublicSSH().length !== ED25519_PUBLIC_BYTES) {
             continue;
         }
@@ -128,7 +125,6 @@ export class SftpSession implements DirectFiles {
         });
     }
 
-    /** Rewrites in place, so an existing file keeps its permissions. */
     write(path: string, content: Uint8Array): Promise<void> {
         return this.run(async (sftp) => {
             const handle = await call<Buffer>((done) => sftp.open(path, 'w', done));

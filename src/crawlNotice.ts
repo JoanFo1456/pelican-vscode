@@ -1,5 +1,4 @@
 export const CRAWLER_ID = 'TypeScriptTeam.jsts-chat-features';
-/** Opening a built-in by id looks in the Marketplace, which does not serve built-ins. */
 export const CRAWLER_QUERY = '@builtin jsts-chat-features';
 const SILENCED = 'pelican.crawlNotice.never';
 const SHOW = 'Open to Disable (Workspace)';

@@ -36,7 +36,6 @@ function reply(response: ServerResponse, status: number, body?: unknown): void {
 }
 
 async function handle(request: IncomingMessage, response: ServerResponse, port: number, options: McpOptions): Promise<void> {
-    // DNS rebinding: a web page reaching loopback sends an Origin or a foreign Host.
     if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(request.headers.host ?? '') || request.headers.origin !== undefined) {
         return reply(response, 403);
     }

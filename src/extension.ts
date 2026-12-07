@@ -48,7 +48,6 @@ export function activate(context: vscode.ExtensionContext): void {
     });
     files.sftp = sftp;
     const notice = crawlNotice({
-        // A disabled extension is not returned, and it only scans trusted folders while telemetry is on.
         likelyCause: () => !!vscode.extensions.getExtension(CRAWLER_ID) && vscode.env.isTelemetryEnabled && vscode.workspace.isTrusted,
         ask: (message, ...buttons) => vscode.window.showInformationMessage(message, ...buttons),
         showExtension: (query) => vscode.commands.executeCommand('workbench.extensions.search', query),
@@ -218,7 +217,6 @@ export function activate(context: vscode.ExtensionContext): void {
         }
         monitor.report(target, OPTIMISTIC[signal]);
         void vscode.window.showInformationMessage(`Pelican: sent ${signal} to ${plainText(target.name)}.`);
-        // The panel caches resource usage for 20 seconds.
         const timer = setTimeout(() => tree.refresh(), 21_000);
         context.subscriptions.push({ dispose: () => clearTimeout(timer) });
     };
@@ -288,7 +286,6 @@ export function activate(context: vscode.ExtensionContext): void {
         const uri = vscode.Uri.from({ scheme: 'pelican', authority: target.panel, path: `/${target.uuid}` });
         const folders = vscode.workspace.workspaceFolders ?? [];
         if (!folders.some((f) => f.uri.toString() === uri.toString())) {
-            // Stored first: adding a folder can restart the extension.
             const pending: PendingOpen = { uri: uri.toString(), at: Date.now(), message, target: link };
             await context.globalState.update(PENDING, pending);
             if (!vscode.workspace.updateWorkspaceFolders(folders.length, 0, { uri, name: target.name })) {
@@ -416,7 +413,6 @@ export function activate(context: vscode.ExtensionContext): void {
                     `Pelican: could not remove the VS Code SSH key from your panel account (${error.message}). Remove it in your account settings.`,
                 );
             });
-            // Last, since it may be the very key in use.
             const { [panelId(url)]: linkKey, ...linkKeys } = context.globalState.get<Record<string, string>>(LINK_KEYS, {});
             if (api) {
                 await revokeLinkKey(api, linkKey).catch((error: Error) => {

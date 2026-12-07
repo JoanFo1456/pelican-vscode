@@ -27,9 +27,7 @@ export interface ConsoleOptions {
     pingMs?: number;
 }
 
-/** Wings drops frames over 4096 bytes and closes the connection. */
 export const MAX_COMMAND_BYTES = 3500;
-// Wings accepts a burst of 10 commands and then one per second.
 const COMMAND_BURST = 10;
 const COMMAND_REFILL_MS = 1000;
 const MAX_FAILURES = 8;
@@ -149,7 +147,6 @@ export class ConsoleSession {
             if (/response: 403/.test(error.message)) {
                 this.problem(`Wings refused the connection. Its panel URL or allowed_origins must include ${this.options.origin}.`);
             } else {
-                // The socket URL is left out of messages on purpose.
                 this.problem(`Connection error (${(error as { code?: string }).code ?? error.message}).`);
             }
         });
@@ -229,7 +226,6 @@ export class ConsoleSession {
             this.giveUp();
             return;
         }
-        // Wings reports an expired token this way too.
         if (++this.jwtErrors > MAX_JWT_ERRORS) {
             this.notice('Wings keeps rejecting the token.');
             this.dropSocket()?.close();
