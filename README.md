@@ -21,6 +21,8 @@ The key is stored in VS Code's secret storage, never in settings or logs. The ex
 
 Your computer must be able to reach both the panel and the node (Wings) address and port, the same as a browser using the panel. Downloads, large uploads and the console connect to the node directly.
 
+Wings only accepts console connections from the panel's address. Enter the same panel URL you use in the browser. If the console is refused, an administrator has to make sure that address is the one in the node's `remote` setting or is listed in its `allowed_origins`.
+
 ## Permissions
 
 Everything is limited to what your account may do on each server. Missing subuser permissions show up as "Permission denied" errors.
