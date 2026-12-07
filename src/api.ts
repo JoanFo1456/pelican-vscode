@@ -181,13 +181,20 @@ export class PelicanApi {
         return { username: plainText(String(body.attributes.username)) };
     }
 
+    /** Own and subuser servers, plus the ones an admin role can reach (empty for everyone else). */
     async listServers(): Promise<ServerInfo[]> {
+        const own = await this.serverPages({});
+        const admin = await this.serverPages({ type: 'admin-all' }).catch(() => []);
+        return [...new Map([...own, ...admin].map((server) => [server.uuid, server])).values()];
+    }
+
+    private async serverPages(filter: Record<string, string>): Promise<ServerInfo[]> {
         const servers: ServerInfo[] = [];
         for (let page = 1; ; page++) {
             const body = await this.json<{
                 data: { attributes: Record<string, unknown> }[];
                 meta?: { pagination?: { total_pages?: number } };
-            }>('GET', '', { query: { per_page: '100', page: String(page) } });
+            }>('GET', '', { query: { per_page: '100', page: String(page), ...filter } });
             servers.push(...body.data.map(({ attributes }) => serverInfo(attributes)));
             if (page >= (body.meta?.pagination?.total_pages ?? 1)) {
                 return servers;
