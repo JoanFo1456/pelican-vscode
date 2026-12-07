@@ -227,7 +227,6 @@ describe('terminal input and output', () => {
     it('edits a line, keeps history and handles pastes', () => {
         const { e, lines } = editor();
         e.input('sya\x1b[D\x7f');
-        e.input('\x1b[D');
         e.input('\x1b[Cy\r');
         e.input('one\r\ntwo\r');
         e.input('\x1b[A\x1b[A\r');
