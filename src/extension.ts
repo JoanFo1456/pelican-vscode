@@ -2,6 +2,7 @@ import { hostname } from 'node:os';
 import * as vscode from 'vscode';
 import { ApiError, deviceLabel, exchangeCode, isInsecureRemote, normalizePanelUrl, PelicanApi, plainText, PowerSignal } from './api';
 import { registerAiAccess } from './ai/access';
+import { HOST_KEYS, SftpAccess } from './sftp/access';
 import { registerFileCommands } from './fileCommands';
 import { PelicanFileSystemProvider } from './fileSystemProvider';
 import { StateMonitor } from './monitor';
@@ -29,6 +30,40 @@ export function activate(context: vscode.ExtensionContext): void {
         (message) => log.warn(message),
     );
     const tree = new ServerTree(panels);
+    const warned = new Set<string>();
+    const sftp = new SftpAccess({
+        state: context.globalState,
+        secrets: context.secrets,
+        enabled: () => vscode.workspace.getConfiguration('pelican').get<string>('fileAccess', 'auto') !== 'api',
+        device: deviceLabel(hostname()),
+        log: (message) => log.info(message),
+        ask: async (panelUrl, keyName) => {
+            const answer = await vscode.window.showInformationMessage(
+                `Pelican: use SFTP for files on ${panelUrl}? It is faster and spares your rate limit, and adds the SSH key "${keyName}" to your panel account.`,
+                'Use SFTP',
+                'Use API Only',
+            );
+            return answer === undefined ? undefined : answer === 'Use SFTP';
+        },
+        hostKeyChanged: (node) => {
+            log.warn(`SFTP: the host key of ${node} changed. Not connecting; using the API.`);
+            if (!warned.has(node)) {
+                warned.add(node);
+                void vscode.window.showWarningMessage(
+                    `Pelican: the SFTP host key of ${node} has changed, so SFTP was not used. This can mean someone is intercepting the connection. If the node was reinstalled, run "Pelican: Forget SFTP Host Keys".`,
+                );
+            }
+        },
+    });
+    files.sftp = sftp;
+    context.subscriptions.push(
+        { dispose: () => sftp.closeAll() },
+        vscode.commands.registerCommand('pelican.forgetHostKeys', async () => {
+            await context.globalState.update(HOST_KEYS, undefined);
+            warned.clear();
+            sftp.closeAll();
+        }),
+    );
     const consoles = new Map<vscode.Terminal, ServerTarget>();
 
     // VS Code does not say whether an editor or a terminal has focus; the one changed last wins.
@@ -384,6 +419,11 @@ export function activate(context: vscode.ExtensionContext): void {
                     terminal.dispose();
                 }
             }
+            await sftp.signOut(url, await panels.api(panelId(url))).catch((error: Error) => {
+                void vscode.window.showWarningMessage(
+                    `Pelican: could not remove the VS Code SSH key from your panel account (${error.message}). Remove it in your account settings.`,
+                );
+            });
             await panels.remove(url);
         }),
         command('refresh', () => {

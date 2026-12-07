@@ -14,7 +14,11 @@ export class Panels {
     constructor(private readonly context: vscode.ExtensionContext) {
         context.subscriptions.push(
             this.changed,
-            context.secrets.onDidChange(() => {
+            context.secrets.onDidChange((event) => {
+                // Other secrets, such as SSH keys, change nothing here.
+                if (!event.key.startsWith('pelican.apiKey:')) {
+                    return;
+                }
                 this.apis.clear();
                 this.changed.fire();
             }),

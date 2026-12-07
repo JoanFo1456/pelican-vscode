@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- Files are read and changed over SFTP when possible, which does not use the panel rate limit. Copy, compress and extract still use the API, as does everything when SFTP cannot connect.
+
 ## 0.7.2
 
 - Something walking the whole server folder can no longer use up the panel rate limit: folder listings and file opens have their own budget, the newest request goes first, and large folders are skipped during a crawl (setting `pelican.crawlSkip`).

@@ -5,6 +5,7 @@ import { transfer } from './transfer';
 import { withProgress } from './fileCommands';
 import { basename, FsError, normalizePath, ServerFileSystem } from './fsCore';
 import { Panels } from './panels';
+import { SftpAccess } from './sftp/access';
 
 interface Location {
     fs: ServerFileSystem;
@@ -22,13 +23,17 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
     private readonly seen = new Map<string, vscode.Uri>();
     private readonly budgets = new WeakMap<PelicanApi, ListingBudget>();
     private notified = false;
+    sftp: SftpAccess | undefined;
 
     constructor(
         private readonly panels: Panels,
         private readonly log: (message: string) => void = () => undefined,
         private readonly report: (message: string) => void = log,
     ) {
-        panels.onDidChange(() => this.servers.clear());
+        panels.onDidChange(() => {
+            this.servers.clear();
+            this.sftp?.closeAll();
+        });
     }
 
     refresh(): void {
@@ -178,6 +183,7 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
             }
             fs = new ServerFileSystem(api, uuid, {
                 budget,
+                direct: this.sftp?.session(api.panelUrl, api, uuid),
                 skip: () => vscode.workspace.getConfiguration('pelican').get<string[]>('crawlSkip', []),
                 crawl: (crawl) => this.crawling(server, crawl),
                 downloading: (path) => this.log(`downloading ${server}${path}`),

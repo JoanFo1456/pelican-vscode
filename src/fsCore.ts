@@ -20,7 +20,22 @@ export type FilesApi = Pick<
     'listFiles' | 'downloadFile' | 'writeFile' | 'uploadFile' | 'createDirectory' | 'deleteFiles' | 'rename' | 'copyFile'
 >;
 
+/** A quicker route to the files than the panel API, such as SFTP. Throws ApiError, or NotDirect. */
+export interface DirectFiles {
+    available(): Promise<boolean>;
+    list(path: string): Promise<FileEntry[]>;
+    read(path: string): Promise<Uint8Array>;
+    write(path: string, content: Uint8Array): Promise<void>;
+    createDirectory(path: string): Promise<void>;
+    delete(path: string, folder: boolean): Promise<void>;
+    rename(from: string, to: string): Promise<void>;
+}
+
+/** The direct route cannot do this; the API is asked instead. */
+export class NotDirect extends Error {}
+
 export interface FsOptions {
+    direct?: DirectFiles;
     cacheMs?: number;
     now?: () => number;
     /** Called for every file whose contents are fetched. */
@@ -82,6 +97,7 @@ interface Listing {
     at?: number;
     names?: Set<string>;
     ticket?: Ticket<FileEntry[]>;
+    urgency?: Priority;
 }
 
 export class ServerFileSystem {
@@ -96,6 +112,7 @@ export class ServerFileSystem {
     private readonly cacheMs: number;
     private readonly now: () => number;
     private readonly budget?: ListingBudget;
+    private readonly direct?: DirectFiles;
     private readonly guard: CrawlGuard;
 
     constructor(
@@ -107,6 +124,7 @@ export class ServerFileSystem {
         this.downloading = options.downloading ?? (() => undefined);
         this.now = options.now ?? Date.now;
         this.budget = options.budget;
+        this.direct = options.direct;
         this.guard = new CrawlGuard(options.skip ?? (() => []), options.crawl ?? (() => undefined));
     }
 
@@ -126,7 +144,8 @@ export class ServerFileSystem {
             const directory = normalizePath(path);
             const cached = this.cache.get(directory);
             const known = cached && (cached.at === undefined || this.now() - cached.at < this.cacheMs);
-            if (this.budget && !known && this.guard.refuses(directory)) {
+            // Only the API route has a rate limit to protect.
+            if (this.budget && !known && !(await this.direct?.available()) && this.guard.refuses(directory)) {
                 // An error, never an empty folder, so nothing false is shown or remembered.
                 throw new FsError('Unavailable', `${directory} was not read because something is reading every folder. Expand it again to load it.`);
             }
@@ -187,7 +206,7 @@ export class ServerFileSystem {
                 throw new FsError('FileExists', `${directory} already exists.`);
             }
             await this.requireDirectory(dirname(directory));
-            await this.mutate(() => this.api.createDirectory(this.uuid, dirname(directory), basename(directory)));
+            await this.mutate(() => this.makeDirectory(directory));
         });
     }
 
@@ -198,7 +217,7 @@ export class ServerFileSystem {
             if (!entry.isFile && !options.recursive && (await this.list(target, 'now')).length > 0) {
                 throw new FsError('NoPermissions', `${target} is not empty.`);
             }
-            await this.mutate(() => this.api.deleteFiles(this.uuid, dirname(target), [basename(target)]));
+            await this.mutate(() => this.remove(target, !entry.isFile && !entry.isSymlink));
         });
     }
 
@@ -211,7 +230,7 @@ export class ServerFileSystem {
                 return;
             }
             await this.requireDirectory(dirname(target));
-            await this.replace(target, options.overwrite, () => this.api.rename(this.uuid, source, target));
+            await this.replace(target, options.overwrite, () => this.move(source, target));
         });
     }
 
@@ -233,21 +252,21 @@ export class ServerFileSystem {
 
     private async copyEntry(entry: FileEntry, source: string, target: string): Promise<void> {
         if (!entry.isFile) {
-            await this.api.createDirectory(this.uuid, dirname(target), basename(target));
-            for (const child of await this.api.listFiles(this.uuid, source)) {
+            await this.makeDirectory(target);
+            for (const child of await this.fetchList(source)) {
                 await this.copyEntry(child, join(source, child.name), join(target, child.name));
             }
             return;
         }
         const parent = dirname(source);
-        const before = new Set((await this.api.listFiles(this.uuid, parent)).map((e) => e.name));
+        const before = new Set((await this.fetchList(parent)).map((e) => e.name));
         await this.api.copyFile(this.uuid, source);
-        const added = (await this.api.listFiles(this.uuid, parent)).filter((e) => !before.has(e.name));
+        const added = (await this.fetchList(parent)).filter((e) => !before.has(e.name));
         const [copy] = added;
         if (!copy || added.length > 1) {
             throw new FsError('Unavailable', `Copied ${source}, but could not identify the new file. Rename it by hand.`);
         }
-        await this.api.rename(this.uuid, join(parent, copy.name), target);
+        await this.move(join(parent, copy.name), target);
     }
 
     /** Runs an operation that creates `target`, keeping the old one until it succeeds. */
@@ -262,18 +281,66 @@ export class ServerFileSystem {
                 return operation();
             }
             const backup = `${target}.pelican-replaced-${this.now()}`;
-            await this.api.rename(this.uuid, target, backup);
+            await this.move(target, backup);
             try {
                 await operation();
             } catch (error) {
-                await this.api.rename(this.uuid, backup, target).catch(() => undefined);
+                await this.move(backup, target).catch(() => undefined);
                 throw error;
             }
-            await this.api.deleteFiles(this.uuid, dirname(backup), [basename(backup)]);
+            await this.remove(backup, !existing.isFile && !existing.isSymlink);
         });
     }
 
-    private async send(file: string, content: Uint8Array): Promise<void> {
+    private async route<T>(direct: (files: DirectFiles) => Promise<T>, api: () => Promise<T>): Promise<T> {
+        if (this.direct) {
+            try {
+                return await direct(this.direct);
+            } catch (error) {
+                if (!(error instanceof NotDirect)) {
+                    throw error;
+                }
+            }
+        }
+        return api();
+    }
+
+    private fetchList(directory: string): Promise<FileEntry[]> {
+        return this.route(
+            (files) => files.list(directory),
+            () => this.api.listFiles(this.uuid, directory),
+        );
+    }
+
+    private makeDirectory(path: string): Promise<void> {
+        return this.route(
+            (files) => files.createDirectory(path),
+            () => this.api.createDirectory(this.uuid, dirname(path), basename(path)),
+        );
+    }
+
+    private remove(path: string, folder: boolean): Promise<void> {
+        return this.route(
+            (files) => files.delete(path, folder),
+            () => this.api.deleteFiles(this.uuid, dirname(path), [basename(path)]),
+        );
+    }
+
+    private move(from: string, to: string): Promise<void> {
+        return this.route(
+            (files) => files.rename(from, to),
+            () => this.api.rename(this.uuid, from, to),
+        );
+    }
+
+    private send(file: string, content: Uint8Array): Promise<void> {
+        return this.route(
+            (files) => files.write(file, content),
+            () => this.sendThroughPanel(file, content),
+        );
+    }
+
+    private async sendThroughPanel(file: string, content: Uint8Array): Promise<void> {
         const name = basename(file);
         // Multipart headers cannot carry these characters faithfully.
         const uploadable = !/["\r\n]/.test(name);
@@ -301,12 +368,23 @@ export class ServerFileSystem {
     private list(directory: string, urgency: Urgency): Promise<FileEntry[]> {
         const cached = this.cache.get(directory);
         if (cached && (cached.at === undefined || this.now() - cached.at < this.cacheMs)) {
+            // Remembered in case the request has not reached the queue yet.
+            if (cached.at === undefined && urgency === 'now') {
+                cached.urgency = 'open';
+            }
             cached.ticket?.promote(urgency);
             return cached.entries;
         }
-        const fetch = () => this.api.listFiles(this.uuid, directory);
-        const ticket = urgency === 'now' ? undefined : this.budget?.run(urgency, fetch);
-        const item: Listing = { entries: ticket?.result ?? fetch(), ticket };
+        const item = {} as Listing;
+        // The budget applies to the API route alone.
+        item.entries = this.route(
+            (files) => files.list(directory),
+            () => {
+                const fetch = () => this.api.listFiles(this.uuid, directory);
+                item.ticket = urgency === 'now' ? undefined : this.budget?.run(item.urgency ?? urgency, fetch);
+                return item.ticket?.result ?? fetch();
+            },
+        );
         this.cache.set(directory, item);
         item.entries.then(
             (entries) => {
@@ -327,11 +405,14 @@ export class ServerFileSystem {
         let content = this.downloads.get(file);
         if (!content) {
             const started = this.limited(() => {
-                const fetch = () => {
-                    this.downloading(file);
-                    return this.api.downloadFile(this.uuid, file);
-                };
-                return this.budget?.run('open', fetch).result ?? fetch();
+                this.downloading(file);
+                return this.route(
+                    (files) => files.read(file),
+                    () => {
+                        const fetch = () => this.api.downloadFile(this.uuid, file);
+                        return this.budget?.run('open', fetch).result ?? fetch();
+                    },
+                );
             });
             content = started;
             this.downloads.set(file, started);

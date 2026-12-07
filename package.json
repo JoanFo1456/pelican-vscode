@@ -2,7 +2,7 @@
   "name": "pelican-servers",
   "displayName": "Pelican Servers (unofficial)",
   "description": "Edit Pelican Panel game server files as a VS Code workspace and use the server console in the terminal.",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "publisher": "JoanFo",
   "license": "AGPL-3.0-or-later",
   "private": true,
@@ -175,6 +175,11 @@
       {
         "command": "pelican.copyClaudeSetup",
         "title": "Copy Claude Code Setup",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.forgetHostKeys",
+        "title": "Forget SFTP Host Keys",
         "category": "Pelican"
       }
     ],
@@ -409,6 +414,20 @@
             "node_modules"
           ],
           "markdownDescription": "Folder names that are not read while something is walking the whole server folder. You can still open them by expanding them again."
+        },
+        "pelican.fileAccess": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "api"
+          ],
+          "default": "auto",
+          "scope": "application",
+          "enumDescriptions": [
+            "SFTP when possible, otherwise the panel API.",
+            "Always the panel API."
+          ],
+          "description": "How files are reached. Takes effect for new connections after reloading the window."
         }
       }
     },
@@ -460,17 +479,19 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "esbuild src/extension.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/extension.js --external:vscode --external:bufferutil --external:utf-8-validate --minify",
+    "build": "esbuild src/extension.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/extension.js --external:vscode --external:cpu-features --external:*.node --external:bufferutil --external:utf-8-validate --minify",
     "vscode:prepublish": "npm run typecheck && npm run build",
     "package": "npx @vscode/vsce package --no-dependencies --allow-missing-repository"
   },
   "dependencies": {
     "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
     "quickjs-emscripten-core": "^0.32.0",
+    "ssh2": "^1.17.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "@types/ssh2": "^1.15.6",
     "@types/vscode": "~1.95.0",
     "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",

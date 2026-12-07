@@ -31,6 +31,16 @@ Your computer must be able to reach both the panel and the node (Wings) address 
 
 Wings only accepts console connections from the panel's address. Enter the same panel URL you use in the browser. If the console is refused, an administrator has to make sure that address is the one in the node's `remote` setting or is listed in its `allowed_origins`.
 
+## SFTP
+
+The first time you open files of a panel, the extension asks whether to use SFTP. If you agree it creates a key, keeps the private half in VS Code's secret storage and adds the public half to your panel account as "VS Code (computer)". It never asks for your password. Sign Out removes the key from the account.
+
+Browsing, reading, saving, renaming, deleting and creating folders then go to the node. Copy, compress, extract and transfers between servers use the API. If SFTP cannot connect, you lack the SFTP permission, or an operation is refused without a reason, the API is used. The **Pelican** output shows which route is used. Set `pelican.fileAccess` to `api` to never use SFTP.
+
+A node's host key is trusted the first time and must stay the same. If it changes, SFTP is not used and you are warned; after a node reinstall run **Pelican: Forget SFTP Host Keys**.
+
+Saves rewrite the file in place, as the panel does, so its permissions are kept. If the connection drops during a save, the content is saved again through the API.
+
 ## Rate limit
 
 The panel allows 256 requests a minute per user, shared with your browser. Some extensions read every folder of a workspace, so this extension limits folder listings and file opens to a burst of 30 and then one a second, newest first. Saves and commands are not held back.

@@ -186,6 +186,23 @@ export class PelicanApi {
         return { username: plainText(String(body.attributes.username)) };
     }
 
+    /** Where a server's SFTP is, and the part of the SFTP user name that names it. */
+    async sftpDetails(uuid: string): Promise<{ host: string; port: number; identifier: string }> {
+        const body = await this.json<{
+            attributes: { identifier: string; sftp_details: { ip: string; alias?: string | null; port: number } };
+        }>('GET', server(uuid));
+        const { ip, alias, port } = body.attributes.sftp_details;
+        return { host: String(alias || ip), port: Number(port), identifier: String(body.attributes.identifier) };
+    }
+
+    async addSshKey(name: string, publicKey: string): Promise<void> {
+        await this.request('POST', '/account/ssh-keys', { json: { name, public_key: publicKey } });
+    }
+
+    async removeSshKey(fingerprint: string): Promise<void> {
+        await this.request('DELETE', `/account/ssh-keys/${encodeURIComponent(fingerprint)}`);
+    }
+
     /** Own and subuser servers, plus the ones an admin role can reach (empty for everyone else). */
     async listServers(): Promise<ServerInfo[]> {
         const own = await this.serverPages({});
