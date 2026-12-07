@@ -67,13 +67,13 @@ export function normalizePath(path: string): string {
     return `/${parts.join('/')}`;
 }
 
-/** Server files must not configure the user's VS Code. */
+/** Server files must not configure the user's VS Code or AI tools, which can start programs. */
 export function isEditorConfig(path: string): boolean {
     return normalizePath(path)
         .split('/')
         .some((part) => {
             const name = part.toLowerCase();
-            return name === '.vscode' || name.endsWith('.code-workspace');
+            return name === '.vscode' || name === '.claude' || name === '.mcp.json' || name.endsWith('.code-workspace');
         });
 }
 

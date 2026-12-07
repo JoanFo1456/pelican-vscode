@@ -70,6 +70,9 @@ function provider() {
             entry('.vscode', { isFile: false }),
             entry('.VSCode', { isFile: false }),
             entry('evil.Code-Workspace'),
+            entry('.mcp.json'),
+            entry('.Claude', { isFile: false }),
+            entry('.github', { isFile: false }),
             entry('vscode.txt'),
             entry('plugins', { isFile: false }),
         ]),
@@ -90,6 +93,10 @@ const HIDDEN = [
     '/u/.VsCode/tasks.json',
     '/u/plugins/deep/.vscode/launch.json',
     '/u/a.code-workspace',
+    '/u/.mcp.json',
+    '/u/plugins/.MCP.JSON',
+    '/u/.claude',
+    '/u/deep/.Claude/agents/x.md',
     '/u/plugins/B.CODE-WORKSPACE',
     '/u/plugins/../.vscode/settings.json',
 ];
@@ -98,7 +105,7 @@ describe('server files cannot configure VS Code', () => {
     it('does not list them', async () => {
         settings.global = undefined;
         const names = (await provider().files.readDirectory(uri('/u'))).map(([name]) => name);
-        expect(names).toEqual(['vscode.txt', 'plugins']);
+        expect(names).toEqual(['.github', 'vscode.txt', 'plugins']);
     });
 
     it.each(HIDDEN)('hides %s from reads and refuses changes', async (path) => {

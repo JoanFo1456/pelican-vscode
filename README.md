@@ -23,7 +23,7 @@ Your computer must be able to reach both the panel and the node.
 - **SFTP:** the extension adds its own SSH key to your account, named "Pelican VS Code extension - SFTP file access". Sign Out removes it. To use only the API, set `pelican.fileAccess` to `api`.
 - **Folder scans:** VS Code's built-in **JS/TS Chat Features** reads every folder of a workspace. Choose **Disable (Workspace)** on it to stop that.
 - **AI access:** off by default. Once enabled, your AI tool can act on your servers with your API key's permissions, and what it reads goes to your AI provider.
-- **Hidden files:** `.vscode` folders and `*.code-workspace` files on servers are hidden, as they can configure your VS Code. See `pelican.showWorkspaceConfig`.
+- **Hidden files:** `.vscode`, `.claude`, `.mcp.json` and `*.code-workspace` on servers are hidden, as they can run programs on your computer. See `pelican.showWorkspaceConfig`.
 - **Host keys:** a node's SFTP host key is trusted the first time and must not change afterwards.
 - **Console:** commands go to the game server, not to a shell.
 - Search across server files, Git and language servers don't work on server folders.
