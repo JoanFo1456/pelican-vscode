@@ -1,3 +1,7 @@
+import { createWriteStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
 // Pelican client API. Error messages never include request URLs or credentials,
 // because signed URLs and API keys must not end up in logs or notifications.
 
@@ -254,6 +258,38 @@ export class PelicanApi {
         await this.node(url.toString(), { method: 'POST', body: form });
     }
 
+    /** Streams to disk, so large files are not held in memory. */
+    async downloadTo(uuid: string, file: string, destination: string, signal?: AbortSignal): Promise<void> {
+        const body = await this.json<{ attributes: { url: string } }>('GET', `${server(uuid)}/files/download`, {
+            query: { file: file.replaceAll('%', '%25') },
+        });
+        const response = await this.node(body.attributes.url, { method: 'GET' }, signal);
+        await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(destination), { signal });
+    }
+
+    async uploadFrom(uuid: string, directory: string, name: string, content: Blob, signal?: AbortSignal): Promise<void> {
+        const body = await this.json<{ attributes: { url: string } }>('GET', `${server(uuid)}/files/upload`);
+        const url = new URL(body.attributes.url);
+        url.searchParams.set('directory', directory);
+        const form = new FormData();
+        form.append('files', content, name);
+        await this.node(url.toString(), { method: 'POST', body: form }, signal);
+    }
+
+    /** Returns the name of the archive, which is written to `root`. */
+    async compress(uuid: string, root: string, files: string[], name?: string): Promise<string> {
+        const body = await this.json<{ attributes: { name: string } }>('POST', `${server(uuid)}/files/compress`, {
+            json: { root, files, name, extension: 'tar.gz' },
+            slow: true,
+        });
+        return String(body.attributes.name);
+    }
+
+    /** Extracts into `root`, overwriting what is there. */
+    async decompress(uuid: string, root: string, file: string): Promise<void> {
+        await this.request('POST', `${server(uuid)}/files/decompress`, { json: { root, file }, slow: true });
+    }
+
     async createDirectory(uuid: string, root: string, name: string): Promise<void> {
         await this.request('POST', `${server(uuid)}/files/create-folder`, { json: { root, name } });
     }
@@ -298,7 +334,7 @@ export class PelicanApi {
             headers['Content-Type'] = 'application/octet-stream';
             body = new Uint8Array(init.bytes);
         }
-        return this.send(url, { method, headers, body }, 'panel', API_TIMEOUT_MS, init);
+        return this.send(url, { method, headers, body }, 'panel', init.slow ? TRANSFER_TIMEOUT_MS : API_TIMEOUT_MS, init);
     }
 
     private async acquire(): Promise<void> {
@@ -331,8 +367,8 @@ export class PelicanApi {
         }
     }
 
-    private node(url: string, init: RequestInit): Promise<Response> {
-        return this.send(this.checkNodeUrl(url, 'http:', 'https:'), init, 'node', TRANSFER_TIMEOUT_MS);
+    private node(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+        return this.send(this.checkNodeUrl(url, 'http:', 'https:'), init, 'node', TRANSFER_TIMEOUT_MS, { signal });
     }
 
     private checkNodeUrl(value: string, plain: string, secure: string): URL {
@@ -362,7 +398,9 @@ export class PelicanApi {
             }
             try {
                 // Redirects are refused so credentials only reach the configured address.
-                response = await this.fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeout) });
+                response = await this.fetchImpl(url, { ...init, redirect: 'error', signal: options.signal
+                    ? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)])
+                    : AbortSignal.timeout(timeout) });
             } catch (error) {
                 const cause = (error as { cause?: { code?: string; message?: string } }).cause;
                 const reason = cause?.code ?? cause?.message ?? (error as Error).name;
@@ -396,6 +434,9 @@ export class PelicanApi {
 }
 
 interface RequestOptions {
+    signal?: AbortSignal;
+    /** The node may take minutes. */
+    slow?: boolean;
     /** Gives up at once when rate limited. */
     background?: boolean;
     /** The endpoint is limited separately from the rest of the API. */

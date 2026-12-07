@@ -29,8 +29,11 @@ describe('server buttons', () => {
         expect(menu.filter((e) => e.command === 'pelican.kill').map((e) => e.group)).toEqual(['3_danger@1']);
     });
 
-    it('leave every command in the palette', () => {
-        expect(manifest.contributes.menus.commandPalette).toBeUndefined();
+    it('leave the server commands in the palette', () => {
+        const hidden = manifest.contributes.menus.commandPalette.map((e: { command: string }) => e.command.slice(8));
+        for (const name of ['start', 'restart', 'stop', 'kill', 'openFiles', 'openConsole', 'power']) {
+            expect(hidden).not.toContain(name);
+        }
     });
 });
 

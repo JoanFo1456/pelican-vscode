@@ -29,6 +29,12 @@ vi.mock('vscode', () => {
         FileType: { File: 1, Directory: 2, SymbolicLink: 64 },
         FileChangeType: { Changed: 1, Created: 2, Deleted: 3 },
         Disposable: class {},
+        workspace: {},
+        ProgressLocation: { Notification: 15 },
+        window: {
+            withProgress: (_: unknown, task: (progress: unknown, token: unknown) => unknown) =>
+                task({ report: () => undefined }, { onCancellationRequested: () => undefined }),
+        },
     };
 });
 
@@ -73,9 +79,15 @@ describe('PelicanFileSystemProvider', () => {
         const { provider } = setup();
         await expect(provider.stat(uri('/uuid/missing'))).rejects.toMatchObject({ code: 'FileNotFound' });
         await expect(provider.stat(uri('/uuid/a', 'other'))).rejects.toMatchObject({ code: 'Unavailable' });
+    });
+
+    it('moves between servers as a transfer with progress, without overwriting', async () => {
+        const { provider, deleteFiles } = setup();
         await expect(provider.rename(uri('/uuid/a'), uri('/second/a'), { overwrite: false })).rejects.toMatchObject({
-            code: 'NoPermissions',
+            code: 'Unavailable',
+            message: expect.stringContaining('already exists'),
         });
+        expect(deleteFiles).not.toHaveBeenCalled();
     });
 
     it('announces changes, and re-announces read paths on refresh', async () => {

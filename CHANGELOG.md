@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Copy and move files and folders between servers, with progress and cancel.
+- Compress, Extract, Download, Upload and Copy Path in the Explorer menu.
+- Button to open another server's folder.
+
 ## 0.4.0
 
 - Links from the panel's file pages open that file or folder.

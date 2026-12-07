@@ -2,7 +2,7 @@
   "name": "pelican-servers",
   "displayName": "Pelican Servers (unofficial)",
   "description": "Edit Pelican Panel game server files as a VS Code workspace and use the server console in the terminal.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "JoanFo",
   "license": "AGPL-3.0-or-later",
   "private": true,
@@ -124,6 +124,41 @@
         "title": "Power...",
         "category": "Pelican",
         "icon": "$(server-process)"
+      },
+      {
+        "command": "pelican.copyTo",
+        "title": "Copy to Server...",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.moveTo",
+        "title": "Move to Server...",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.compress",
+        "title": "Compress",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.extract",
+        "title": "Extract",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.download",
+        "title": "Download to Computer...",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.upload",
+        "title": "Upload from Computer...",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.copyPath",
+        "title": "Copy Server Path",
+        "category": "Pelican"
       }
     ],
     "menus": {
@@ -147,6 +182,11 @@
           "command": "pelican.power",
           "when": "view == workbench.explorer.fileView && pelican.hasFolder",
           "group": "navigation"
+        },
+        {
+          "command": "pelican.openFiles",
+          "when": "view == pelican.servers && pelican.signedIn",
+          "group": "navigation@0"
         }
       ],
       "view/item/context": [
@@ -250,6 +290,65 @@
         {
           "command": "pelican.kill",
           "group": "3_danger@1"
+        },
+        {
+          "command": "pelican.copyTo",
+          "group": "4_transfer@1"
+        },
+        {
+          "command": "pelican.moveTo",
+          "group": "4_transfer@2"
+        },
+        {
+          "command": "pelican.compress",
+          "group": "5_archive@1"
+        },
+        {
+          "command": "pelican.extract",
+          "group": "5_archive@2",
+          "when": "resourceExtname =~ /^\\.(zip|gz|tgz|xz|txz|bz2|tbz2|tar|rar|7z)$/"
+        },
+        {
+          "command": "pelican.download",
+          "group": "4_transfer@3"
+        },
+        {
+          "command": "pelican.upload",
+          "group": "4_transfer@4"
+        },
+        {
+          "command": "pelican.copyPath",
+          "group": "6_path@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "pelican.copyTo",
+          "when": "false"
+        },
+        {
+          "command": "pelican.moveTo",
+          "when": "false"
+        },
+        {
+          "command": "pelican.compress",
+          "when": "false"
+        },
+        {
+          "command": "pelican.extract",
+          "when": "false"
+        },
+        {
+          "command": "pelican.download",
+          "when": "false"
+        },
+        {
+          "command": "pelican.upload",
+          "when": "false"
+        },
+        {
+          "command": "pelican.copyPath",
+          "when": "false"
         }
       ]
     },

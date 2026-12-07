@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import * as vscode from 'vscode';
 import { ApiError, deviceLabel, exchangeCode, isInsecureRemote, normalizePanelUrl, PelicanApi, plainText, PowerSignal } from './api';
+import { registerFileCommands } from './fileCommands';
 import { PelicanFileSystemProvider } from './fileSystemProvider';
 import { StateMonitor } from './monitor';
 import { handleOpenLink, LinkTarget, parseOpenLink, PendingOpen, shouldResume } from './openLink';
@@ -302,6 +303,7 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.workspace.registerFileSystemProvider('pelican', files, { isCaseSensitive: true }),
         vscode.window.registerTreeDataProvider('pelican.servers', tree),
         status,
+        ...registerFileCommands(files, pickServer),
         monitor,
         vscode.workspace.onDidChangeWorkspaceFolders(watchFolders),
         vscode.window.onDidChangeWindowState((state) => {

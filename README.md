@@ -15,6 +15,9 @@ It uses the panel's client API and the Wings console websocket. Nothing needs to
 - A status bar item shows the server and its state whenever a server folder or console is open, and opens a power menu with Open Console (**Pelican: Power...**). With several server folders it follows the active file, or asks. States are refreshed every 30 seconds while the window is focused, and not while the panel is rate limiting.
 - **Open in VS Code** from the panel, if it has the `vscode-open` plugin.
 - Several panels can be signed in at once.
+- **Several servers side by side**: use **Open Files** on another server (or the button at the top of the Pelican view).
+- **Copy and move between servers** with the Explorer's own copy, cut, paste and drag and drop, or with **Copy to Server...** / **Move to Server...**.
+- The **Pelican** submenu on files also has **Compress**, **Extract**, **Download to Computer**, **Upload from Computer** and **Copy Server Path**.
 
 ## Setup
 
@@ -33,6 +36,15 @@ With the `vscode-open` plugin enabled on the panel, a server's console and file 
 
 Any website can create such a link. Only confirm if you just clicked the button yourself, on the address shown. Links to panels without HTTPS are refused, except on `localhost` and `127.0.0.1`.
 
+## Copying between servers
+
+A folder is compressed on the source, passed through your computer as one archive, and extracted on the target. A single file is passed through as it is. Everything first arrives in a temporary `.pelican-transfer-...` folder and is renamed into place at the end, so cancelling or a failure leaves source and target as they were. A move deletes the original only after every file has been found at the target with the same size.
+
+- Nothing is overwritten without asking. Extract merges folders and asks about files that exist.
+- You need enough disk space for the temporary archive on both servers, and on your computer. The archive must fit the target node's upload limit.
+- Permissions: copying needs read and download on the source and create and rename on the target; moving also needs delete on the source. Without the archive permission, folders are copied file by file, which is much slower.
+- Cancelling cannot interrupt a compression or extraction already running on a node; the extension waits for it and then cleans up. If VS Code is closed during a transfer, delete the leftover `.pelican-transfer-...` items by hand.
+
 ## Requests and rate limits
 
 The panel limits each account to 256 API requests a minute by default, shared with your browser. Folder listings and file contents are cached briefly, missing files are remembered for a minute, and when the limit is reached requests wait instead of failing. The extension downloads a file only when VS Code or another extension asks to read it. To see which files are read, set the log level to Debug (**Developer: Set Log Level**) and open the **Pelican** output.
@@ -48,7 +60,6 @@ Everything is limited to what your account may do on each server. Missing subuse
 - No change notifications. Run **Pelican: Refresh** to see changes made by the game server or other people. VS Code still checks the modification time when you save.
 - Extensions that need files on your disk (language servers, Git, debuggers) mostly do not work on `pelican://` folders.
 - Files over 100 MiB cannot be opened. Writes over 4 MiB are uploaded to the node and limited by the node's upload limit.
-- Files cannot be moved between servers, only copied.
 - Adding the first workspace folder to an empty window makes VS Code reload extensions, which closes open consoles.
 - Nodes or panels with certificates your system does not trust are not supported.
 

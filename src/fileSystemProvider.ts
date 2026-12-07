@@ -1,10 +1,14 @@
 import * as vscode from 'vscode';
-import { FileEntry } from './api';
-import { FsError, join, ServerFileSystem } from './fsCore';
+import { FileEntry, PelicanApi, plainText } from './api';
+import { transfer } from './transfer';
+import { withProgress } from './fileCommands';
+import { basename, FsError, normalizePath, ServerFileSystem } from './fsCore';
 import { Panels } from './panels';
 
 interface Location {
     fs: ServerFileSystem;
+    api: PelicanApi;
+    uuid: string;
     server: string;
     path: string;
 }
@@ -28,6 +32,27 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
             fs.clearCache();
         }
         this.changed.fire([...this.seen.values()].map((uri) => ({ type: vscode.FileChangeType.Changed, uri })));
+    }
+
+    /** The server and path of an address, for operations that bypass this provider. */
+    async access(uri: vscode.Uri): Promise<{ api: PelicanApi; uuid: string; path: string }> {
+        const { api, uuid, path } = await this.locate(uri);
+        return { api, uuid, path: normalizePath(path) };
+    }
+
+    /** Tells VS Code that these, and the folders holding them, changed. */
+    changedOutside(...uris: vscode.Uri[]): void {
+        for (const fs of this.servers.values()) {
+            fs.clearCache();
+        }
+        this.changed.fire(
+            uris.flatMap((uri) =>
+                [uri, uri.with({ path: uri.path.slice(0, uri.path.lastIndexOf('/')) })].map((u) => ({
+                    type: vscode.FileChangeType.Changed,
+                    uri: u,
+                })),
+            ),
+        );
     }
 
     watch(): vscode.Disposable {
@@ -79,33 +104,55 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
         });
     }
 
+    /** Explorer cut and paste, or drag and drop. */
     rename(from: vscode.Uri, to: vscode.Uri, options: { overwrite: boolean }): Promise<void> {
         return this.run(from, async (source) => {
-            const target = await this.sameServer(source, to);
-            await source.fs.rename(source.path, target.path, options);
+            const target = await this.locate(to);
+            if (target.server === source.server) {
+                await source.fs.rename(source.path, target.path, options);
+            } else {
+                await this.transferBetween(source, target, true, options.overwrite);
+            }
             this.fire(from, vscode.FileChangeType.Deleted);
             this.fire(to, vscode.FileChangeType.Created);
         });
     }
 
+    /** Explorer copy and paste, or duplicate. */
     copy(from: vscode.Uri, to: vscode.Uri, options: { overwrite: boolean }): Promise<void> {
         return this.run(from, async (source) => {
             const target = await this.locate(to);
-            if (target.server === source.server) {
+            if (target.server === source.server && (await source.fs.stat(source.path)).isFile) {
                 await source.fs.copy(source.path, target.path, options);
             } else {
-                await copyAcross(source, target, options.overwrite);
+                await this.transferBetween(source, target, false, options.overwrite);
             }
             this.fire(to, vscode.FileChangeType.Created);
         });
     }
 
-    private async sameServer(source: Location, uri: vscode.Uri): Promise<Location> {
-        const target = await this.locate(uri);
-        if (target.server !== source.server) {
-            throw new FsError('NoPermissions', 'Files cannot be moved between servers. Copy them instead.');
+    private async transferBetween(source: Location, target: Location, move: boolean, replace: boolean): Promise<void> {
+        const side = (location: Location) => ({ api: location.api, uuid: location.uuid, name: this.nameOf(location) });
+        const sourcePath = normalizePath(source.path);
+        const title = `${move ? 'Moving' : 'Copying'} ${plainText(basename(sourcePath))} to ${plainText(this.nameOf(target))}`;
+        try {
+            await withProgress(title, (context) =>
+                transfer(
+                    { from: side(source), source: sourcePath, to: side(target), target: normalizePath(target.path), move, replace },
+                    context,
+                ),
+            );
+        } catch (error) {
+            throw new FsError('Unavailable', (error as Error).message);
+        } finally {
+            source.fs.clearCache();
+            target.fs.clearCache();
         }
-        return target;
+    }
+
+    private nameOf(location: Location): string {
+        const folder = vscode.workspace.workspaceFolders?.find((f) => f.uri.path === `/${location.uuid}`);
+        return folder?.name ?? location.uuid.slice(0, 8);
     }
 
     private async locate(uri: vscode.Uri): Promise<Location> {
@@ -123,7 +170,7 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
             fs = new ServerFileSystem(api, uuid, { downloading: (path) => this.log(`downloading ${server}${path}`) });
             this.servers.set(server, fs);
         }
-        return { fs, server, path: `/${rest.join('/')}` };
+        return { fs, api, uuid, server, path: `/${rest.join('/')}` };
     }
 
     private async run<T>(uri: vscode.Uri, operation: (location: Location) => Promise<T>): Promise<T> {
@@ -151,26 +198,6 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
             { type, uri },
             { type: vscode.FileChangeType.Changed, uri: parent },
         ]);
-    }
-}
-
-async function copyAcross(source: Location, target: Location, overwrite: boolean): Promise<void> {
-    const entry = await source.fs.stat(source.path);
-    if (entry.isFile) {
-        await target.fs.writeFile(target.path, await source.fs.readFile(source.path), { create: true, overwrite });
-        return;
-    }
-    await target.fs.createDirectory(target.path).catch((error: unknown) => {
-        if (!(overwrite && error instanceof FsError && error.code === 'FileExists')) {
-            throw error;
-        }
-    });
-    for (const child of await source.fs.readDirectory(source.path)) {
-        await copyAcross(
-            { ...source, path: join(source.path, child.name) },
-            { ...target, path: join(target.path, child.name) },
-            overwrite,
-        );
     }
 }
 
