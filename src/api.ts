@@ -417,7 +417,8 @@ export class PelicanApi {
                 return response;
             }
             const retryAfter = parseRetryAfter(response.headers.get('Retry-After'));
-            const wait = retryAfter ?? attempt;
+            // A real panel answers "0" at the end of its window while still refusing, so the wait grows.
+            const wait = Math.max(retryAfter ?? attempt, attempt - 1, 1);
             if (response.status === 429 && shared) {
                 this.pausedUntil = Math.max(this.pausedUntil, Date.now() + wait * 1000);
             }

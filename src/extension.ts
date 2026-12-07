@@ -7,7 +7,8 @@ import { StateMonitor } from './monitor';
 import { handleOpenLink, LinkTarget, parseOpenLink, PendingOpen, shouldResume } from './openLink';
 import { panelId, Panels } from './panels';
 import { preferredFirst, sameServer, serverContext, ServerRef, serverOfUri, ServerTarget, statusTarget } from './servers';
-import { openConsole } from './terminal';
+import { closedTerminalOptions, consoleOptions, openConsole } from './terminal';
+import { chooseConsole } from './terminalProfile';
 import { ServerNode, ServerTree } from './tree';
 
 const PENDING = 'pelican.pendingOpen';
@@ -105,12 +106,12 @@ export function activate(context: vscode.ExtensionContext): void {
         return api;
     };
 
-    const pickServer = async (title: string): Promise<ServerTarget | undefined> => {
+    const pickServer = async (title: string, fallback?: ServerRef): Promise<ServerTarget | undefined> => {
         const urls = panels.urls();
         if (urls.length === 0) {
             throw new Error('Sign in to a panel first.');
         }
-        const preferred = currentServer();
+        const preferred = currentServer() ?? fallback;
         const load = async () => {
             const targets: ServerTarget[] = [];
             const failures: Error[] = [];
@@ -196,6 +197,33 @@ export function activate(context: vscode.ExtensionContext): void {
         consoles.set(terminal, target);
         terminalWasLast = true;
         updateStatus();
+    };
+
+    /** Terminals VS Code creates from the profile, known only by their pty until they open. */
+    const pending = new Map<vscode.Pseudoterminal, ServerTarget>();
+    const profile: vscode.TerminalProfileProvider = {
+        provideTerminalProfile: async () => {
+            try {
+                const target = await chooseConsole({
+                    signedIn: () => panels.urls().length > 0,
+                    offerSignIn: async () => {
+                        if (await vscode.window.showInformationMessage('Sign in to open a Pelican console.', 'Sign In')) {
+                            await vscode.commands.executeCommand('pelican.signIn');
+                        }
+                    },
+                    current: barTarget,
+                    pick: () => pickServer('Pelican Console', serverFolders()[0]),
+                });
+                if (target) {
+                    const options = consoleOptions(await apiFor(target), target.uuid, target.name, (state) => monitor.report(target, state));
+                    pending.set(options.pty, target);
+                    return new vscode.TerminalProfile(options);
+                }
+            } catch (error) {
+                void vscode.window.showErrorMessage(`Pelican: ${(error as Error).message}`);
+            }
+            return new vscode.TerminalProfile(closedTerminalOptions());
+        },
     };
 
     /** With several server folders and nothing to go by, asks among those. */
@@ -303,15 +331,26 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.workspace.registerFileSystemProvider('pelican', files, { isCaseSensitive: true }),
         vscode.window.registerTreeDataProvider('pelican.servers', tree),
         status,
+        vscode.window.registerTerminalProfileProvider('pelican.console', profile),
+        vscode.window.onDidOpenTerminal((terminal) => {
+            const pty = (terminal.creationOptions as Partial<vscode.ExtensionTerminalOptions>).pty;
+            const target = pty && pending.get(pty);
+            if (target) {
+                pending.delete(pty);
+                consoles.set(terminal, target);
+                terminalWasLast = true;
+                updateStatus();
+            }
+        }),
         ...registerFileCommands(files, pickServer),
         monitor,
         vscode.workspace.onDidChangeWorkspaceFolders(watchFolders),
         vscode.window.onDidChangeWindowState((state) => {
             if (state.focused) {
-                void monitor.poll();
+                void monitor.refresh();
             }
         }),
-        panels.onDidChange(() => void monitor.poll()),
+        panels.onDidChange(() => void monitor.refresh()),
         vscode.window.registerUriHandler({ handleUri: (uri) => void openFromLink(uri) }),
         vscode.window.onDidCloseTerminal((terminal) => {
             consoles.delete(terminal);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- "Pelican Console" terminal profile.
+- Fixed rate limit errors when the panel asks to wait 0 seconds, and cancel being reported as an unreachable node.
+- Moves use far fewer requests to verify, and window focus changes no longer poll.
+
 ## 0.5.0
 
 - Copy and move files and folders between servers, with progress and cancel.

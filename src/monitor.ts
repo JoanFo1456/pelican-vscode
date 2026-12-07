@@ -20,6 +20,7 @@ export class StateMonitor {
     private timer?: ReturnType<typeof setTimeout>;
     private polling = false;
     private pausedUntil = 0;
+    private polledAt = -POLL_MS;
     private disposed = false;
 
     constructor(private readonly options: MonitorOptions) {}
@@ -44,6 +45,13 @@ export class StateMonitor {
         this.set(server, state);
     }
 
+    /** Polls only if the last answer is old, for events that may repeat quickly. */
+    async refresh(): Promise<void> {
+        if (Date.now() - this.polledAt >= POLL_MS) {
+            await this.poll();
+        }
+    }
+
     async poll(): Promise<void> {
         if (this.polling || this.disposed || this.targets.length === 0) {
             return;
@@ -52,6 +60,7 @@ export class StateMonitor {
         this.polling = true;
         try {
             if (this.options.active() && Date.now() >= this.pausedUntil) {
+                this.polledAt = Date.now();
                 for (const target of this.targets) {
                     let state: string;
                     try {

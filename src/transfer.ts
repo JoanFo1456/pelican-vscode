@@ -108,6 +108,9 @@ export async function transfer(request: TransferRequest, context: Context = {}):
         }
         step('Finishing');
         await on(to, 'rename', () => putInPlace(to, arrived, target, !!existing));
+    } catch (error) {
+        // An aborted transfer to or from a node surfaces as a network error.
+        throw context.signal?.aborted ? new Cancelled() : error;
     } finally {
         await remove(to, staging);
     }
@@ -328,7 +331,10 @@ async function sendTree(
     }
 }
 
-/** Every source file must be at the target with the same size before the source may be deleted. */
+/**
+ * Every source file must be at the target with the same size before the source may be deleted.
+ * One listing per folder and side, to stay within the rate limit.
+ */
 async function verify(
     from: ServerSide,
     source: string,
@@ -337,15 +343,24 @@ async function verify(
     target: string,
     step: (text: string) => void,
 ): Promise<void> {
-    const arrived = await findEntry(to, target);
-    if (!arrived || arrived.isFile !== entry.isFile || (entry.isFile && !entry.isSymlink && arrived.size !== entry.size)) {
-        throw new Error(`${source} did not arrive unchanged on ${to.name}, so nothing was moved.`);
-    }
-    if (!entry.isFile && !entry.isSymlink) {
-        step('Verifying');
-        for (const child of await from.api.listFiles(from.uuid, source)) {
-            await verify(from, join(source, child.name), child, to, join(target, child.name), step);
+    const same = (a: FileEntry, b: FileEntry | undefined, path: string) => {
+        if (!b || b.isFile !== a.isFile || (a.isFile && !a.isSymlink && b.size !== a.size)) {
+            throw new Error(`${path} did not arrive unchanged on ${to.name}, so nothing was moved.`);
         }
+    };
+    const folder = async (sourceDir: string, targetDir: string) => {
+        step('Verifying');
+        const arrived = new Map((await to.api.listFiles(to.uuid, targetDir)).map((e) => [e.name, e]));
+        for (const child of await from.api.listFiles(from.uuid, sourceDir)) {
+            same(child, arrived.get(child.name), join(sourceDir, child.name));
+            if (!child.isFile && !child.isSymlink) {
+                await folder(join(sourceDir, child.name), join(targetDir, child.name));
+            }
+        }
+    };
+    same(entry, await findEntry(to, target), source);
+    if (!entry.isFile && !entry.isSymlink) {
+        await folder(source, target);
     }
 }
 

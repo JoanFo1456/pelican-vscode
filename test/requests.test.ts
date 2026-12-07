@@ -144,6 +144,16 @@ describe('rate limit', () => {
         expect(sleep).toHaveBeenCalledTimes(3);
     });
 
+    it('does not spend its retries at once when the panel says to wait 0 seconds', async () => {
+        // Seen from a real panel in the last second of its rate limit window.
+        const zero = () => Response.json({}, { status: 429, headers: { 'Retry-After': '0' } });
+        const answers = [zero(), zero(), zero(), account()];
+        const sleep = vi.fn(async (_ms: number) => {});
+        const api = new PelicanApi('https://p.example', 'k', { fetch: async () => answers.shift()!, sleep });
+        await api.account();
+        expect(sleep.mock.calls.map(([ms]) => Math.round(ms / 1000))).toEqual([1, 1, 2]);
+    });
+
     it('holds back other requests, and drops background ones', async () => {
         const sleep = vi.fn(async (_ms: number) => {});
         const fetch = vi.fn(async () => limited());

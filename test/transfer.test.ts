@@ -126,6 +126,16 @@ describe('transfer between servers', () => {
         expect(broken.b.snapshot()).toEqual({});
     });
 
+    it('verifies a move with one listing per folder on each side, however many files', async () => {
+        const many: Record<string, string | null> = { '/world': null };
+        for (let i = 0; i < 50; i++) {
+            many[`/world/f${i}`] = 'x';
+        }
+        const { a, b, request } = two(many);
+        await transfer({ ...request, move: true });
+        expect([...a.log, ...b.log].filter((l) => l.startsWith('list')).length).toBeLessThan(8);
+    });
+
     it('keeps the source when something is missing after extraction', async () => {
         const { a, b, request } = two();
         const decompress = b.decompress.bind(b);
@@ -174,6 +184,24 @@ describe('transfer between servers', () => {
         expect(a.files.get('/backup/region/r.0')).toBe('chunks');
         expect(a.log.some((l) => l.startsWith('download'))).toBe(false);
         expect([...a.files.keys()].filter((p) => p.includes('pelican'))).toEqual([]);
+    });
+});
+
+describe('cancel during a node transfer', () => {
+    it.each(['download', 'upload'])('is reported as cancelled, not as an unreachable node (%s)', async (step) => {
+        const { a, b, request } = two();
+        const abort = new AbortController();
+        const aborted = async () => {
+            abort.abort();
+            throw new ApiError('Could not reach the node (AbortError).', 0);
+        };
+        if (step === 'download') {
+            a.downloadTo = aborted;
+        } else {
+            b.uploadFrom = aborted;
+        }
+        await expect(transfer(request, { signal: abort.signal })).rejects.toBeInstanceOf(Cancelled);
+        expect(b.snapshot()).toEqual({});
     });
 });
 

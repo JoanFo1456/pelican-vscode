@@ -36,6 +36,16 @@ describe('StateMonitor', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it('does not poll again just because the window state changed', async () => {
+        const t = setup();
+        t.monitor.setTargets([a]);
+        for (let i = 0; i < 20; i++) {
+            await vi.advanceTimersByTimeAsync(1000);
+            await t.monitor.refresh();
+        }
+        expect(t.fetch).toHaveBeenCalledTimes(1);
+    });
+
     it('does not poll in the background', async () => {
         const t = setup();
         t.window.focused = false;

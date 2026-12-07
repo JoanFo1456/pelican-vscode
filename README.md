@@ -9,6 +9,7 @@ It uses the panel's client API and the Wings console websocket. Nothing needs to
 - **Pelican** view in the activity bar listing your servers and their state.
 - **Open Files** adds a server as a workspace folder (`pelican://...`): browse, edit, create, rename, copy and delete.
 - **Open Console** shows live output and sends commands, with line editing and history.
+- **Pelican Console** is also a terminal profile: pick it from the terminal **+** dropdown, or make it the default with **Terminal: Select Default Profile**. It opens the server of the focused console or active file, or the only open server folder, and otherwise asks. With it as the default profile, splitting a console gives another one for the same server. Consoles are not restored after a window reload.
 - **Start, Restart, Stop** as buttons on each server in the view, shown according to its state; **Kill** is in the right-click menu and asks for confirmation.
 - All of these, plus Open Files and Open Console, are in the command palette (**Pelican: ...**). They ask which server, with the one of the current console or file listed first.
 - While you work in a server's files: Start, Restart and Stop icons in the editor title bar, a **Pelican** submenu on files and folders in the Explorer, and a power button in the Explorer title.
@@ -46,6 +47,8 @@ A folder is compressed on the source, passed through your computer as one archiv
 - Cancelling cannot interrupt a compression or extraction already running on a node; the extension waits for it and then cleans up. If VS Code is closed during a transfer, delete the leftover `.pelican-transfer-...` items by hand.
 
 ## Requests and rate limits
+
+At idle the extension asks for the state of each open server folder every 30 seconds while the window is focused (2 requests a minute per folder). The Pelican view asks once per server when it is drawn, at most once a minute. Copying a file between servers takes about 10 requests, a small folder about 11, and a move adds two per folder to verify it.
 
 The panel limits each account to 256 API requests a minute by default, shared with your browser. Folder listings and file contents are cached briefly, missing files are remembered for a minute, and when the limit is reached requests wait instead of failing. The extension downloads a file only when VS Code or another extension asks to read it. To see which files are read, set the log level to Debug (**Developer: Set Log Level**) and open the **Pelican** output.
 

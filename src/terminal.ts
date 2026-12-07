@@ -5,6 +5,17 @@ import { LineEditor, sanitize } from './lineEditor';
 import { createSocket } from './socket';
 
 export function openConsole(api: PelicanApi, uuid: string, name: string, onStatus: (state: string) => void): vscode.Terminal {
+    const terminal = vscode.window.createTerminal(consoleOptions(api, uuid, name, onStatus));
+    terminal.show();
+    return terminal;
+}
+
+export function consoleOptions(
+    api: PelicanApi,
+    uuid: string,
+    name: string,
+    onStatus: (state: string) => void,
+): vscode.ExtensionTerminalOptions {
     const written = new vscode.EventEmitter<string>();
     let session: ConsoleSession | undefined;
     const editor = new LineEditor(
@@ -45,7 +56,17 @@ export function openConsole(api: PelicanApi, uuid: string, name: string, onStatu
         setDimensions: (size) => editor.resize(size.columns),
     };
 
-    const terminal = vscode.window.createTerminal({ name: `Pelican: ${name}`, pty, iconPath: new vscode.ThemeIcon('server') });
-    terminal.show();
-    return terminal;
+    // Transient: a console cannot be revived after a reload, so VS Code should not restore an empty one.
+    return { name: `Pelican: ${name}`, pty, iconPath: new vscode.ThemeIcon('server'), isTransient: true };
+}
+
+/** For a terminal VS Code insists on creating although the user backed out: it closes at once. */
+export function closedTerminalOptions(): vscode.ExtensionTerminalOptions {
+    const closed = new vscode.EventEmitter<number | void>();
+    const written = new vscode.EventEmitter<string>();
+    return {
+        name: 'Pelican Console',
+        isTransient: true,
+        pty: { onDidWrite: written.event, onDidClose: closed.event, open: () => closed.fire(), close: () => undefined },
+    };
 }

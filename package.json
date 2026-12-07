@@ -2,7 +2,7 @@
   "name": "pelican-servers",
   "displayName": "Pelican Servers (unofficial)",
   "description": "Edit Pelican Panel game server files as a VS Code workspace and use the server console in the terminal.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "JoanFo",
   "license": "AGPL-3.0-or-later",
   "private": true,
@@ -33,7 +33,8 @@
   },
   "activationEvents": [
     "onFileSystem:pelican",
-    "onUri"
+    "onUri",
+    "onTerminalProfile:pelican.console"
   ],
   "contributes": {
     "viewsContainers": {
@@ -357,7 +358,16 @@
         "id": "pelican.server",
         "label": "Pelican"
       }
-    ]
+    ],
+    "terminal": {
+      "profiles": [
+        {
+          "id": "pelican.console",
+          "title": "Pelican Console",
+          "icon": "server"
+        }
+      ]
+    }
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
