@@ -23,6 +23,7 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
     private readonly seen = new Map<string, vscode.Uri>();
     private readonly budgets = new WeakMap<PelicanApi, ListingBudget>();
     sftp: SftpAccess | undefined;
+    crawlDetected: (() => void) | undefined;
 
     constructor(
         private readonly panels: Panels,
@@ -193,7 +194,7 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
     }
 
     private crawling(server: string, { count, ms, samples }: Crawl): void {
-        // The output only: this is not something the user did.
+        this.crawlDetected?.();
         this.report(
             `Something is reading every folder of ${server}: ${count} folders in ${(ms / 1000).toFixed(1)}s, ` +
                 `for example ${samples.map((path) => plainText(path)).join(', ')}. Large folders are skipped until it stops; ` +

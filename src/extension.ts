@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { ApiError, deviceLabel, exchangeCode, isInsecureRemote, normalizePanelUrl, PelicanApi, plainText, PowerSignal } from './api';
 import { registerAiAccess } from './ai/access';
 import { HOST_KEYS, SftpAccess } from './sftp/access';
+import { CRAWLER_ID, crawlNotice } from './crawlNotice';
 import { registerFileCommands } from './fileCommands';
 import { PelicanFileSystemProvider } from './fileSystemProvider';
 import { StateMonitor } from './monitor';
@@ -48,6 +49,14 @@ export function activate(context: vscode.ExtensionContext): void {
         },
     });
     files.sftp = sftp;
+    const notice = crawlNotice({
+        // A disabled extension is not returned, and it only scans trusted folders while telemetry is on.
+        likelyCause: () => !!vscode.extensions.getExtension(CRAWLER_ID) && vscode.env.isTelemetryEnabled && vscode.workspace.isTrusted,
+        ask: (message, ...buttons) => vscode.window.showInformationMessage(message, ...buttons),
+        showExtension: (query) => vscode.commands.executeCommand('workbench.extensions.search', query),
+        state: context.globalState,
+    });
+    files.crawlDetected = () => void notice();
     context.subscriptions.push(
         { dispose: () => sftp.closeAll() },
         vscode.commands.registerCommand('pelican.forgetHostKeys', async () => {

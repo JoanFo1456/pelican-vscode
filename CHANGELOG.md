@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2
+
+- When VS Code's built-in JS/TS Chat Features is the likely cause of a crawl, a notification offers to show it so you can disable it.
+
 ## 0.8.1
 
 - SFTP is set up without asking; `pelican.fileAccess: api` opts out. A key deleted in the panel is added again, once.
