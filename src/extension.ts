@@ -7,7 +7,7 @@ import { CRAWLER_ID, crawlNotice } from './crawlNotice';
 import { registerFileCommands } from './fileCommands';
 import { PelicanFileSystemProvider } from './fileSystemProvider';
 import { StateMonitor } from './monitor';
-import { handleOpenLink, LinkTarget, parseOpenLink, PendingOpen, shouldResume } from './openLink';
+import { handleOpenLink, revokeLinkKey, LinkTarget, parseOpenLink, PendingOpen, shouldResume } from './openLink';
 import { panelId, Panels } from './panels';
 import { preferredFirst, sameServer, serverContext, ServerRef, serverOfUri, ServerTarget, statusTarget } from './servers';
 import { closedTerminalOptions, consoleOptions, openConsole } from './terminal';
@@ -15,14 +15,12 @@ import { chooseConsole } from './terminalProfile';
 import { ServerNode, ServerTree } from './tree';
 
 const PENDING = 'pelican.pendingOpen';
-/** Identifiers (not secrets) of the keys that links created, by panel. */
 const LINK_KEYS = 'pelican.linkKeys';
 const SIGNALS: PowerSignal[] = ['start', 'restart', 'stop', 'kill'];
 const OPTIMISTIC: Record<PowerSignal, string> = { start: 'starting', restart: 'starting', stop: 'stopping', kill: 'stopping' };
 
 export function activate(context: vscode.ExtensionContext): void {
     const panels = new Panels(context);
-    // Paths only. Visible at log level Debug ("Developer: Set Log Level"), to see what reads file contents.
     const log = vscode.window.createOutputChannel('Pelican', { log: true });
     context.subscriptions.push(log);
     const files = new PelicanFileSystemProvider(
@@ -67,7 +65,6 @@ export function activate(context: vscode.ExtensionContext): void {
     );
     const consoles = new Map<vscode.Terminal, ServerTarget>();
 
-    // VS Code does not say whether an editor or a terminal has focus; the one changed last wins.
     let terminalWasLast = false;
     const currentServer = (): ServerRef | undefined => {
         const fromTerminal = vscode.window.activeTerminal && consoles.get(vscode.window.activeTerminal);
@@ -88,7 +85,6 @@ export function activate(context: vscode.ExtensionContext): void {
             }
         });
 
-    /** The servers whose files are open as workspace folders. */
     const serverFolders = (): ServerTarget[] =>
         (vscode.workspace.workspaceFolders ?? []).flatMap((folder) => {
             const server = serverOfUri(folder.uri);
@@ -163,7 +159,6 @@ export function activate(context: vscode.ExtensionContext): void {
                     for (const server of await api.listServers()) {
                         targets.push({ panel, uuid: server.uuid, name: server.name });
                     }
-                    // An administrator's console or file can belong to a server outside their own list.
                     if (preferred?.panel === panel && !targets.some((t) => sameServer(t, preferred))) {
                         targets.push({ panel, uuid: preferred.uuid, name: (await api.server(preferred.uuid)).name });
                     }
@@ -184,7 +179,6 @@ export function activate(context: vscode.ExtensionContext): void {
         return (await vscode.window.showQuickPick(load(), { title, placeHolder: 'Select a server' }))?.target;
     };
 
-    /** The server of a tree item, or of the file a menu was opened on. */
     const targetOf = async (arg?: ServerNode | vscode.Uri): Promise<ServerTarget | undefined> => {
         if (arg instanceof vscode.Uri) {
             const server = serverOfUri(arg);
@@ -197,7 +191,6 @@ export function activate(context: vscode.ExtensionContext): void {
         return arg?.kind === 'server' ? { panel: arg.panel, uuid: arg.server.uuid, name: arg.server.name } : undefined;
     };
 
-    /** Runs on the clicked item or file, or asks which server when started from the command palette. */
     const serverCommand = (name: string, title: string, handler: (target: ServerTarget, api: PelicanApi) => Promise<void> | void) =>
         command(name, async (arg) => {
             const target = (await targetOf(arg)) ?? (await pickServer(title));
@@ -240,7 +233,6 @@ export function activate(context: vscode.ExtensionContext): void {
         updateStatus();
     };
 
-    /** Terminals VS Code creates from the profile, known only by their pty until they open. */
     const pending = new Map<vscode.Pseudoterminal, ServerTarget>();
     const profile: vscode.TerminalProfileProvider = {
         provideTerminalProfile: async () => {
@@ -267,7 +259,6 @@ export function activate(context: vscode.ExtensionContext): void {
         },
     };
 
-    /** With several server folders and nothing to go by, asks among those. */
     const pickPowerTarget = async (): Promise<ServerTarget | undefined> => {
         const folders = serverFolders();
         if (folders.length === 0) {
@@ -280,7 +271,6 @@ export function activate(context: vscode.ExtensionContext): void {
         return picked?.target;
     };
 
-    /** Opens the file, or shows the folder, that a link pointed at. */
     const reveal = async (folder: vscode.Uri, target: LinkTarget) => {
         const uri = vscode.Uri.joinPath(folder, ...target.path.split('/'));
         try {
@@ -298,7 +288,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const uri = vscode.Uri.from({ scheme: 'pelican', authority: target.panel, path: `/${target.uuid}` });
         const folders = vscode.workspace.workspaceFolders ?? [];
         if (!folders.some((f) => f.uri.toString() === uri.toString())) {
-            // Stored first: adding a folder can restart the extension before anything else runs.
+            // Stored first: adding a folder can restart the extension.
             const pending: PendingOpen = { uri: uri.toString(), at: Date.now(), message, target: link };
             await context.globalState.update(PENDING, pending);
             if (!vscode.workspace.updateWorkspaceFolders(folders.length, 0, { uri, name: target.name })) {
@@ -420,11 +410,22 @@ export function activate(context: vscode.ExtensionContext): void {
                     terminal.dispose();
                 }
             }
-            await sftp.signOut(url, await panels.api(panelId(url))).catch((error: Error) => {
+            const api = await panels.api(panelId(url));
+            await sftp.signOut(url, api).catch((error: Error) => {
                 void vscode.window.showWarningMessage(
                     `Pelican: could not remove the VS Code SSH key from your panel account (${error.message}). Remove it in your account settings.`,
                 );
             });
+            // Last, since it may be the very key in use.
+            const { [panelId(url)]: linkKey, ...linkKeys } = context.globalState.get<Record<string, string>>(LINK_KEYS, {});
+            if (api) {
+                await revokeLinkKey(api, linkKey).catch((error: Error) => {
+                    void vscode.window.showWarningMessage(
+                        `Pelican: could not delete the API key made for this computer (${error.message}). Remove it under API Keys in your panel profile.`,
+                    );
+                });
+            }
+            await context.globalState.update(LINK_KEYS, linkKeys);
             await panels.remove(url);
         }),
         command('refresh', () => {

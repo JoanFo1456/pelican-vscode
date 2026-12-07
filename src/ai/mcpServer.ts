@@ -1,4 +1,3 @@
-// A minimal MCP server (Streamable HTTP, JSON responses only) for AI clients on this computer.
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
@@ -20,7 +19,6 @@ export async function startMcpServer(options: McpOptions): Promise<{ port: numbe
     });
     await new Promise<void>((resolve, reject) => {
         server.once('error', reject);
-        // Loopback only.
         server.listen(options.port, '127.0.0.1', () => resolve());
     });
     return {
@@ -38,8 +36,7 @@ function reply(response: ServerResponse, status: number, body?: unknown): void {
 }
 
 async function handle(request: IncomingMessage, response: ServerResponse, port: number, options: McpOptions): Promise<void> {
-    // A web page can reach loopback addresses, also under its own name (DNS rebinding). Browsers send
-    // Origin and the page's Host name; AI clients send neither a foreign Host nor an Origin.
+    // DNS rebinding: a web page reaching loopback sends an Origin or a foreign Host.
     if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(request.headers.host ?? '') || request.headers.origin !== undefined) {
         return reply(response, 403);
     }

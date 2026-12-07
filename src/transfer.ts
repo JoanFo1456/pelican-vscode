@@ -1,8 +1,3 @@
-// Copying and moving between folders and servers. No VS Code imports, so it is testable.
-//
-// Everything arrives in a temporary folder next to its destination and is renamed into place at the
-// end, so a failure or cancellation leaves both the source and the destination as they were.
-
 import { randomBytes } from 'node:crypto';
 import { openAsBlob } from 'node:fs';
 import { mkdtemp, rename, rm, stat } from 'node:fs/promises';
@@ -13,32 +8,31 @@ import { basename, dirname, join } from './fsCore';
 
 export type TransferApi = Pick<
     PelicanApi,
-    'listFiles' | 'createDirectory' | 'deleteFiles' | 'rename' | 'compress' | 'decompress' | 'downloadTo' | 'uploadFrom'
+    'serverState' | 'listFiles' | 'createDirectory' | 'deleteFiles' | 'rename' | 'compress' | 'decompress' | 'downloadTo' | 'uploadFrom'
 >;
 
 export interface ServerSide {
     api: TransferApi;
     uuid: string;
-    /** Used in messages. */
     name: string;
 }
 
 export interface Context {
     signal?: AbortSignal;
     progress?: (step: string) => void;
+    confirm?: (state: string) => Promise<boolean>;
 }
 
 export interface TransferRequest {
     from: ServerSide;
-    /** Absolute path inside the source server. */
     source: string;
     to: ServerSide;
-    /** Absolute path of the new file or folder. */
     target: string;
     move: boolean;
-    /** Without this an existing target is an error. */
     replace: boolean;
 }
+
+const MAX_DEPTH = 32;
 
 export class Cancelled extends Error {
     constructor() {
@@ -51,7 +45,6 @@ export async function findEntry(side: ServerSide, path: string): Promise<FileEnt
     return (await side.api.listFiles(side.uuid, dirname(path))).find((e) => e.name === basename(path));
 }
 
-/** A name next to `name` that is not taken: "world copy", "config copy 2.yml". */
 export function freeName(name: string, taken: Set<string>): string {
     if (!taken.has(name)) {
         return name;
@@ -93,18 +86,32 @@ export async function transfer(request: TransferRequest, context: Context = {}):
         return;
     }
 
+    if (move) {
+        const state = await from.api.serverState(from.uuid).catch(() => 'unknown');
+        if (state !== 'offline') {
+            if (!context.confirm) {
+                throw new Error(`${from.name} is not offline (${state}), so nothing was moved.`);
+            }
+            if (!(await context.confirm(state))) {
+                throw new Cancelled();
+            }
+        }
+    }
+
     const staging = join(dirname(target), temporaryName());
     await on(to, 'create files', () => to.api.createDirectory(to.uuid, dirname(staging), basename(staging)));
     try {
         const arrived = join(staging, basename(source));
+        let copied: Map<string, number> | undefined;
         if (entry.isFile) {
             await sendFile(request, entry, staging, step, context);
+            copied = new Map([[source, entry.modified]]);
         } else {
-            await sendFolder(request, staging, sameServer, step, context);
+            copied = await sendFolder(request, staging, sameServer, step, context);
         }
         if (move) {
             step('Verifying');
-            await verify(from, source, entry, to, arrived, step);
+            await verify(from, source, entry, to, arrived, step, copied);
         }
         step('Finishing');
         await on(to, 'rename', () => putInPlace(to, arrived, target, !!existing));
@@ -114,7 +121,6 @@ export async function transfer(request: TransferRequest, context: Context = {}):
     } finally {
         await remove(to, staging);
     }
-    // The last check for cancellation happened before the target was put in place.
     if (move) {
         context.progress?.('Removing the original');
         try {
@@ -125,10 +131,6 @@ export async function transfer(request: TransferRequest, context: Context = {}):
     }
 }
 
-/**
- * Extracts an archive next to itself without overwriting anything unasked. `resolve` is given the
- * files that exist already; folders that exist are merged.
- */
 export async function extract(
     side: ServerSide,
     archive: string,
@@ -143,7 +145,6 @@ export async function extract(
     let moved = false;
     try {
         step('Extracting');
-        // Archives extract into their own folder, so this one visits an empty folder first.
         await on(side, 'rename', () => side.api.rename(side.uuid, archive, inside));
         moved = true;
         await on(side, 'extract', () => side.api.decompress(side.uuid, staging, basename(archive)));
@@ -180,14 +181,13 @@ export async function extract(
         }
     } finally {
         if (moved) {
-            // Never delete the folder while it may still hold the user's archive.
+            // Never delete the folder while it may still hold the archive.
             await side.api.rename(side.uuid, inside, archive);
         }
         await remove(side, staging);
     }
 }
 
-/** Saves a file, or a folder as a .tar.gz, to the computer. */
 export async function downloadToComputer(side: ServerSide, path: string, destination: string, context: Context = {}): Promise<void> {
     const step = stepper(context);
     const entry = await on(side, 'read', () => findEntry(side, path));
@@ -195,7 +195,6 @@ export async function downloadToComputer(side: ServerSide, path: string, destina
         throw new Error(`${path} does not exist on ${side.name}.`);
     }
     let file = path;
-    // Written beside the destination, so an existing file there survives a failure.
     const partial = `${destination}${temporaryName()}`;
     let archive: string | undefined;
     try {
@@ -217,7 +216,6 @@ export async function downloadToComputer(side: ServerSide, path: string, destina
     }
 }
 
-/** Uploads one file from the computer; what it replaces stays until the upload is complete. */
 export async function uploadFromComputer(
     side: ServerSide,
     local: string,
@@ -269,7 +267,7 @@ async function sendFolder(
     sameServer: boolean,
     step: (text: string) => void,
     context: Context,
-): Promise<void> {
+): Promise<Map<string, number> | undefined> {
     const { from, source, to } = request;
     let archive: string | undefined;
     try {
@@ -281,15 +279,15 @@ async function sendFolder(
             if (!(error instanceof ApiError && error.status === 403)) {
                 throw explain(from, 'compress', error);
             }
-            // Without the archive permission, go file by file.
-            await sendTree(from, source, to, join(staging, basename(source)), step, context);
-            return;
+            const copied = new Map<string, number>();
+            await sendTree(request, source, join(staging, basename(source)), copied, 0, step, context);
+            return copied;
         }
         step('Transferring');
         const name = basename(archive);
         if (sameServer) {
             await on(to, 'rename', () => to.api.rename(to.uuid, archive!, join(staging, name)));
-            archive = undefined; // Removed with the temporary folder.
+            archive = undefined;
         } else {
             await withTemporaryFile(async (local) => {
                 await on(from, 'download', () => from.api.downloadTo(from.uuid, archive!, local, context.signal));
@@ -300,6 +298,7 @@ async function sendFolder(
         step(`Extracting on ${to.name}`);
         await on(to, 'extract', () => to.api.decompress(to.uuid, staging, name));
         await on(to, 'delete files', () => to.api.deleteFiles(to.uuid, staging, [name]));
+        return undefined;
     } finally {
         if (archive) {
             await remove(from, archive);
@@ -308,22 +307,33 @@ async function sendFolder(
 }
 
 async function sendTree(
-    from: ServerSide,
+    request: TransferRequest,
     source: string,
-    to: ServerSide,
     target: string,
+    copied: Map<string, number>,
+    depth: number,
     step: (text: string) => void,
     context: Context,
 ): Promise<void> {
+    const { from, to, move } = request;
+    if (depth > MAX_DEPTH) {
+        throw new Error(`${source} is too deep to copy file by file.`);
+    }
     step(`Copying ${basename(source)}`);
     await on(to, 'create files', () => to.api.createDirectory(to.uuid, dirname(target), basename(target)));
     for (const child of await on(from, 'read', () => from.api.listFiles(from.uuid, source))) {
         const path = join(source, child.name);
         if (!child.isFile) {
-            await sendTree(from, path, to, join(target, child.name), step, context);
+            // A link can point back up the tree.
+            if (!child.isSymlink) {
+                await sendTree(request, path, join(target, child.name), copied, depth + 1, step, context);
+            } else if (move) {
+                throw new Error(`${path} is a link to a folder, which cannot be moved without the archive permission.`);
+            }
             continue;
         }
         step(`Copying ${child.name}`);
+        copied.set(path, child.modified);
         await withTemporaryFile(async (local) => {
             await on(from, 'download', () => from.api.downloadTo(from.uuid, path, local, context.signal));
             await upload(to, target, child.name, local, context);
@@ -331,10 +341,6 @@ async function sendTree(
     }
 }
 
-/**
- * Every source file must be at the target with the same size before the source may be deleted.
- * One listing per folder and side, to stay within the rate limit.
- */
 async function verify(
     from: ServerSide,
     source: string,
@@ -342,9 +348,13 @@ async function verify(
     to: ServerSide,
     target: string,
     step: (text: string) => void,
+    copied: Map<string, number> | undefined,
 ): Promise<void> {
     const same = (a: FileEntry, b: FileEntry | undefined, path: string) => {
-        if (!b || b.isFile !== a.isFile || (a.isFile && !a.isSymlink && b.size !== a.size)) {
+        const file = a.isFile && !a.isSymlink;
+        // Tar rounds times to the second, while listings cut them off.
+        const changed = copied ? copied.get(path) !== a.modified : Math.abs(a.modified - (b?.modified ?? 0)) > 1000;
+        if (!b || b.isFile !== a.isFile || (file && (b.size !== a.size || changed))) {
             throw new Error(`${path} did not arrive unchanged on ${to.name}, so nothing was moved.`);
         }
     };
@@ -358,13 +368,17 @@ async function verify(
             }
         }
     };
-    same(entry, await findEntry(to, target), source);
-    if (!entry.isFile && !entry.isSymlink) {
-        await folder(source, target);
+    if (entry.isFile) {
+        const now = await findEntry(from, source);
+        same(now ?? entry, now && (await findEntry(to, target)), source);
+    } else {
+        same(entry, await findEntry(to, target), source);
+        if (!entry.isSymlink) {
+            await folder(source, target);
+        }
     }
 }
 
-/** Renames into place, keeping what was there until that has worked. */
 async function putInPlace(side: ServerSide, from: string, target: string, replace: boolean): Promise<void> {
     if (!replace) {
         await side.api.rename(side.uuid, from, target);
@@ -406,7 +420,6 @@ async function remove(side: ServerSide, path: string): Promise<void> {
     }
 }
 
-/** Reports progress, and stops between steps once cancelled. */
 function stepper(context: Context): (text: string) => void {
     return (text) => {
         if (context.signal?.aborted) {

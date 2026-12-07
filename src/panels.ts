@@ -5,7 +5,6 @@ export { panelId };
 
 const STORE = 'pelican.panels';
 
-/** Signed-in panels. URLs live in global state, API keys only in SecretStorage. */
 export class Panels {
     private readonly apis = new Map<string, Promise<PelicanApi | undefined>>();
     private readonly changed = new vscode.EventEmitter<void>();
@@ -15,7 +14,6 @@ export class Panels {
         context.subscriptions.push(
             this.changed,
             context.secrets.onDidChange((event) => {
-                // Other secrets, such as SSH keys, change nothing here.
                 if (!event.key.startsWith('pelican.apiKey:')) {
                     return;
                 }

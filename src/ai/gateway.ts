@@ -1,5 +1,3 @@
-// The only thing a script can reach. Everything it asks for is checked here, in the extension.
-
 export interface RawApi {
     raw(method: string, path: string, options: { query?: Record<string, string>; body?: unknown; signal?: AbortSignal }): Promise<unknown>;
 }
@@ -12,11 +10,14 @@ export interface GatewayDeps {
 
 export const MAX_REQUESTS = 100;
 
-/** Endpoints that would hand a script credentials, or change how the account is signed in to. */
+/** These would hand a script credentials or access to the account. */
 function refusal(method: string, path: string): string | undefined {
     const lower = path.toLowerCase();
     if (/^\/account\/(api-keys|ssh-keys)(\/|$)/.test(lower) || (method !== 'GET' && /^\/account(\/|$)/.test(lower))) {
         return 'Account credentials and sign-in settings are not available to scripts.';
+    }
+    if (method !== 'GET' && method !== 'DELETE' && /^\/servers\/[^/]+\/users(\/|$)/.test(lower)) {
+        return 'Creating or changing a subuser grants access, so it is not available to scripts.';
     }
     if (/\/websocket$|\/files\/(download|upload)$|\/backups\/[^/]+\/download$/.test(lower)) {
         return 'Endpoints that return access tokens are not available. Use pelican.readFile and pelican.writeFile.';
@@ -41,7 +42,6 @@ function scrub(value: unknown): unknown {
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
-/** One gateway per script run, which also counts its requests. */
 export function createGateway(deps: GatewayDeps, signal?: AbortSignal): (name: string, args: unknown[]) => Promise<unknown> {
     let requests = 0;
     return async (name, args) => {

@@ -2,8 +2,8 @@ import * as vscode from 'vscode';
 import { FileEntry, PelicanApi, plainText } from './api';
 import { Crawl, ListingBudget } from './crawl';
 import { transfer } from './transfer';
-import { withProgress } from './fileCommands';
-import { basename, FsError, normalizePath, ServerFileSystem } from './fsCore';
+import { confirmMove, withProgress } from './fileCommands';
+import { basename, FsError, isEditorConfig, join, normalizePath, ServerFileSystem } from './fsCore';
 import { Panels } from './panels';
 import { SftpAccess } from './sftp/access';
 
@@ -19,7 +19,6 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
     private readonly changed = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
     readonly onDidChangeFile = this.changed.event;
     private readonly servers = new Map<string, ServerFileSystem>();
-    /** Addresses VS Code has read, so Refresh can tell it to read them again. */
     private readonly seen = new Map<string, vscode.Uri>();
     private readonly budgets = new WeakMap<PelicanApi, ListingBudget>();
     sftp: SftpAccess | undefined;
@@ -43,13 +42,11 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
         this.changed.fire([...this.seen.values()].map((uri) => ({ type: vscode.FileChangeType.Changed, uri })));
     }
 
-    /** The server and path of an address, for operations that bypass this provider. */
     async access(uri: vscode.Uri): Promise<{ api: PelicanApi; uuid: string; path: string }> {
         const { api, uuid, path } = await this.locate(uri);
         return { api, uuid, path: normalizePath(path) };
     }
 
-    /** Tells VS Code that these, and the folders holding them, changed. */
     changedOutside(...uris: vscode.Uri[]): void {
         for (const fs of this.servers.values()) {
             fs.clearCache();
@@ -65,12 +62,12 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
     }
 
     watch(): vscode.Disposable {
-        // The panel offers no change notifications.
         return new vscode.Disposable(() => undefined);
     }
 
     stat(uri: vscode.Uri): Promise<vscode.FileStat> {
         return this.run(uri, async ({ fs, path }) => {
+            hide(path);
             const entry = await fs.stat(path);
             return { type: fileType(entry), ctime: entry.created, mtime: entry.modified, size: entry.size };
         });
@@ -78,14 +75,18 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
 
     readDirectory(uri: vscode.Uri): Promise<[string, vscode.FileType][]> {
         return this.run(uri, async ({ fs, path }) => {
+            hide(path);
             const entries = await fs.readDirectory(path);
             this.seen.set(uri.toString(), uri);
-            return entries.map((e): [string, vscode.FileType] => [e.name, fileType(e)]);
+            return entries
+                .filter((e) => !hidden(join(normalizePath(path), e.name)))
+                .map((e): [string, vscode.FileType] => [e.name, fileType(e)]);
         });
     }
 
     readFile(uri: vscode.Uri): Promise<Uint8Array> {
         return this.run(uri, async ({ fs, path }) => {
+            hide(path);
             const content = await fs.readFile(path);
             this.seen.set(uri.toString(), uri);
             return content;
@@ -94,6 +95,7 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
 
     writeFile(uri: vscode.Uri, content: Uint8Array, options: { create: boolean; overwrite: boolean }): Promise<void> {
         return this.run(uri, async ({ fs, path }) => {
+            refuse(path);
             const { created } = await fs.writeFile(path, content, options);
             this.fire(uri, created ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed);
         });
@@ -101,6 +103,7 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
 
     createDirectory(uri: vscode.Uri): Promise<void> {
         return this.run(uri, async ({ fs, path }) => {
+            refuse(path);
             await fs.createDirectory(path);
             this.fire(uri, vscode.FileChangeType.Created);
         });
@@ -108,15 +111,17 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
 
     delete(uri: vscode.Uri, options: { recursive: boolean }): Promise<void> {
         return this.run(uri, async ({ fs, path }) => {
+            hide(path);
             await fs.delete(path, options);
             this.fire(uri, vscode.FileChangeType.Deleted);
         });
     }
 
-    /** Explorer cut and paste, or drag and drop. */
     rename(from: vscode.Uri, to: vscode.Uri, options: { overwrite: boolean }): Promise<void> {
         return this.run(from, async (source) => {
+            hide(source.path);
             const target = await this.locate(to);
+            refuse(target.path);
             if (target.server === source.server) {
                 await source.fs.rename(source.path, target.path, options);
             } else {
@@ -127,10 +132,11 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
         });
     }
 
-    /** Explorer copy and paste, or duplicate. */
     copy(from: vscode.Uri, to: vscode.Uri, options: { overwrite: boolean }): Promise<void> {
         return this.run(from, async (source) => {
+            hide(source.path);
             const target = await this.locate(to);
+            refuse(target.path);
             if (target.server === source.server && (await source.fs.stat(source.path)).isFile) {
                 await source.fs.copy(source.path, target.path, options);
             } else {
@@ -148,7 +154,7 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
             await withProgress(title, (context) =>
                 transfer(
                     { from: side(source), source: sourcePath, to: side(target), target: normalizePath(target.path), move, replace },
-                    context,
+                    { ...context, confirm: (state) => confirmMove(this.nameOf(source), state) },
                 ),
             );
         } catch (error) {
@@ -227,6 +233,23 @@ export class PelicanFileSystemProvider implements vscode.FileSystemProvider {
             { type, uri },
             { type: vscode.FileChangeType.Changed, uri: parent },
         ]);
+    }
+}
+
+function hidden(path: string): boolean {
+    // Only the user setting counts: a server or workspace file must not switch this on.
+    return isEditorConfig(path) && vscode.workspace.getConfiguration('pelican').inspect<boolean>('showWorkspaceConfig')?.globalValue !== true;
+}
+
+function hide(path: string): void {
+    if (hidden(path)) {
+        throw new FsError('FileNotFound', `${path} is hidden. See the pelican.showWorkspaceConfig setting.`);
+    }
+}
+
+function refuse(path: string): void {
+    if (hidden(path)) {
+        throw new FsError('NoPermissions', `${path} would configure VS Code. See the pelican.showWorkspaceConfig setting.`);
     }
 }
 

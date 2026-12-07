@@ -1,4 +1,3 @@
-// Decides whether SFTP is used, and holds the key it signs in with. Independent of the VS Code API.
 import { ApiError, PelicanApi } from '../api';
 import { generateKey, SftpSession, SftpTarget } from './session';
 
@@ -18,12 +17,10 @@ export interface Secrets {
 export interface AccessDeps {
     state: Store;
     secrets: Secrets;
-    /** False when the setting asks for the API only. */
     enabled(): boolean;
     hostKeyChanged(node: string): void;
     log(message: string): void;
     device: string;
-    /** How long another window gets to store its key first. */
     settleMs?: number;
 }
 
@@ -32,13 +29,11 @@ interface StoredKey {
     fingerprint: string;
     username: string;
     publicKey?: string;
-    /** False until the panel has accepted it. */
     registered?: boolean;
 }
 
 const DETAILS_MS = 10 * 60_000;
 export const HOST_KEYS = 'pelican.sftp.hostKeys';
-/** 0.8.0 asked before using SFTP; a stored answer no longer counts. */
 const oldChoice = (panelUrl: string) => `pelican.sftp.use:${panelUrl}`;
 const MAX_KEY_NAME = 191;
 const secret = (panelUrl: string) => `pelican.sshKey:${panelUrl}`;
@@ -75,7 +70,6 @@ export class SftpAccess {
         this.sessions.clear();
     }
 
-    /** Removes the key from the account, while the API key still works. */
     async signOut(panelUrl: string, api: KeyApi | undefined): Promise<void> {
         // Nothing may create a new key while this one is being removed.
         if (api) {
@@ -126,7 +120,6 @@ export class SftpAccess {
         }
     }
 
-    /** Remembered a while, so reconnecting after a pause costs no panel request. */
     private where(id: string, api: KeyApi, uuid: string): ReturnType<KeyApi['sftpDetails']> {
         let known = this.details.get(id);
         if (!known || Date.now() - known.at > DETAILS_MS) {
@@ -151,7 +144,6 @@ export class SftpAccess {
         return username;
     }
 
-    /** The stored key, which another window may have made. Created and registered when there is none. */
     private key(panelUrl: string, api: KeyApi, username: string): Promise<StoredKey> {
         let key = this.keys.get(panelUrl);
         if (!key) {
@@ -168,7 +160,6 @@ export class SftpAccess {
         if (key?.username !== username) {
             const pair = generateKey(this.keyName());
             await this.deps.secrets.store(secret(panelUrl), JSON.stringify({ ...pair, username, registered: false }));
-            // Windows starting together all take the key stored last.
             await new Promise((resolve) => setTimeout(resolve, this.deps.settleMs ?? 500));
             key = (await this.stored(panelUrl))!;
         }
@@ -184,7 +175,6 @@ export class SftpAccess {
         try {
             await api.addSshKey(this.keyName(), key.publicKey!);
         } catch (error) {
-            // Another window may have added the same key.
             if ((error as ApiError).status !== 422 || !(await api.sshKeys()).includes(key.fingerprint)) {
                 throw error;
             }
@@ -195,7 +185,6 @@ export class SftpAccess {
         );
     }
 
-    /** After a refused sign-in: true when there is a new key to try. */
     private refused(panelUrl: string, api: KeyApi, username: string, used: string): Promise<boolean> {
         let repair = this.repairs.get(panelUrl);
         if (!repair) {
@@ -231,7 +220,7 @@ export class SftpAccess {
         return text ? (JSON.parse(text) as StoredKey) : undefined;
     }
 
-    /** Trusts a node's key the first time and only that key afterwards. */
+    /** Host keys are trusted on first use and must not change afterwards. */
     private trust(node: string, print: string): boolean {
         const known = this.deps.state.get<Record<string, string>>(HOST_KEYS) ?? {};
         if (!known[node]) {

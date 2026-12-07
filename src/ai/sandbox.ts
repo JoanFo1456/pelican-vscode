@@ -1,12 +1,9 @@
-// Runs a script written by an AI inside QuickJS compiled to WebAssembly. The script gets a separate
-// JavaScript engine with its own heap: no Node, no require, no process, no files, no network. Its only
-// way out is the `host` function. (Node's vm module would not do: it shares objects with the extension.)
+// AI scripts run in QuickJS-WASM: Node's vm module shares objects with the extension and is not a sandbox.
 import variant from '@jitl/quickjs-singlefile-cjs-release-sync';
 import { newQuickJSWASMModuleFromVariant, QuickJSDeferredPromise, QuickJSHandle } from 'quickjs-emscripten-core';
 
 export interface Limits {
     timeMs: number;
-    /** Longest uninterrupted run, as the script shares the extension's thread. */
     sliceMs: number;
     memoryBytes: number;
     resultChars: number;
@@ -46,7 +43,6 @@ const PRELUDE = `(() => {
 const cap = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n[truncated ${text.length - max} characters]` : text);
 
 export async function runScript(code: string, host: Host, signal?: AbortSignal, limits: Limits = LIMITS): Promise<RunResult> {
-    // A fresh engine for every run, so nothing carries over.
     const engine = await newQuickJSWASMModuleFromVariant(variant);
     const runtime = engine.newRuntime();
     runtime.setMemoryLimit(limits.memoryBytes);
@@ -81,9 +77,7 @@ export async function runScript(code: string, host: Host, signal?: AbortSignal, 
             if (!finished) {
                 try {
                     apply();
-                } catch {
-                    // Out of memory while handing over the answer; the script stays pending and ends.
-                }
+                } catch {}
                 wake();
             }
         };
@@ -176,8 +170,6 @@ export async function runScript(code: string, host: Host, signal?: AbortSignal, 
             deferred.forEach((d) => d.dispose());
             context.dispose();
             runtime.dispose();
-        } catch {
-            // The engine is thrown away with this run either way.
-        }
+        } catch {}
     }
 }

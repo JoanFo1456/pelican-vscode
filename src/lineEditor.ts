@@ -1,13 +1,7 @@
-// Local line editing for the console terminal. The input is kept on a single
-// row (scrolled sideways) so server output can always be printed above it.
-
 const PROMPT = '> ';
 const CLEAR_LINE = '\r\x1b[2K';
 
-/**
- * Removes control sequences from server output except colours. Game output is
- * untrusted: players can influence it, and terminals act on some sequences.
- */
+/** Game output is untrusted: players can influence it, and terminals act on some escape sequences. */
 export function sanitize(text: string): string {
     return text
         .replace(/\x1b\[[0-9;:]*m|\x1b(?:[\]P_^X][\s\S]*?(?:\x07|\x1b\\|$)|\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])?/g, (sequence) =>
@@ -33,7 +27,6 @@ export class LineEditor {
         this.render();
     }
 
-    /** Prints a line above the input. */
     print(text: string): void {
         const lines = text.replace(/[\r\n]+$/, '').split('\n');
         this.write(`${CLEAR_LINE}${lines.map((l) => l.replace(/\r/g, '')).join('\r\n')}\x1b[0m\r\n`);
@@ -49,7 +42,6 @@ export class LineEditor {
     }
 
     input(data: string): void {
-        // Terminals send keys as escape sequences; pasted text arrives as one chunk.
         const tokens = data.replace(/\x1b\[20[01]~/g, '').match(/\r\n|\x1b(?:\[[0-9;]*[~A-Za-z]|O[A-Za-z])|[\s\S]/gu) ?? [];
         for (const token of tokens) {
             this.key(token);

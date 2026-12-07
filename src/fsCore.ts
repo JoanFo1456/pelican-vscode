@@ -1,5 +1,3 @@
-// File system logic, independent of the VS Code API so it can be tested.
-// Paths are absolute inside one server, for example "/plugins/config.yml".
 import { ApiError, FileEntry, PelicanApi } from './api';
 import { Crawl, CrawlGuard, Dropped, ListingBudget, Priority, Ticket } from './crawl';
 
@@ -20,9 +18,7 @@ export type FilesApi = Pick<
     'listFiles' | 'downloadFile' | 'writeFile' | 'uploadFile' | 'createDirectory' | 'deleteFiles' | 'rename' | 'copyFile'
 >;
 
-/** A quicker route to the files than the panel API, such as SFTP. Throws ApiError, or NotDirect. */
 export interface DirectFiles {
-    available(): Promise<boolean>;
     list(path: string): Promise<FileEntry[]>;
     read(path: string): Promise<Uint8Array>;
     write(path: string, content: Uint8Array): Promise<void>;
@@ -31,34 +27,26 @@ export interface DirectFiles {
     rename(from: string, to: string): Promise<void>;
 }
 
-/** The direct route cannot do this; the API is asked instead. */
 export class NotDirect extends Error {}
 
 export interface FsOptions {
     direct?: DirectFiles;
     cacheMs?: number;
     now?: () => number;
-    /** Called for every file whose contents are fetched. */
     downloading?: (path: string) => void;
-    /** Shared by all servers of a panel. Without it nothing is held back. */
     budget?: ListingBudget;
-    /** Folder names not read while a crawl is going on. */
     skip?: () => string[];
     crawl?: (crawl: Crawl) => void;
 }
 
-/** 'now' is for saves and other things the user asked for: never queued. */
 type Urgency = Priority | 'now';
 
-/** Matches the panel's default edit limit; larger files are uploaded to the node. */
 export const PANEL_WRITE_LIMIT = 4 * 1024 * 1024;
-/** VS Code holds whole files in memory, so refuse very large ones. */
 export const MAX_READ_SIZE = 100 * 1024 * 1024;
 
-/** "That name is not in this folder" stays true this long for reads: VS Code probes the same missing files over and over. */
+/** VS Code probes the same missing files over and over. */
 const ABSENT_MS = 60_000;
 
-/** Contents are kept while the listing shows the same time and size. */
 const MAX_CACHED_FILE = 1024 * 1024;
 const MAX_CACHED_TOTAL = 16 * 1024 * 1024;
 const MAX_DOWNLOADS = 4;
@@ -79,6 +67,16 @@ export function normalizePath(path: string): string {
     return `/${parts.join('/')}`;
 }
 
+/** Server files must not configure the user's VS Code. */
+export function isEditorConfig(path: string): boolean {
+    return normalizePath(path)
+        .split('/')
+        .some((part) => {
+            const name = part.toLowerCase();
+            return name === '.vscode' || name.endsWith('.code-workspace');
+        });
+}
+
 export function dirname(path: string): string {
     return path.slice(0, path.lastIndexOf('/')) || '/';
 }
@@ -93,7 +91,6 @@ export function join(directory: string, name: string): string {
 
 interface Listing {
     entries: Promise<FileEntry[]>;
-    /** Both set once the answer has arrived. */
     at?: number;
     names?: Set<string>;
     ticket?: Ticket<FileEntry[]>;
@@ -144,9 +141,7 @@ export class ServerFileSystem {
             const directory = normalizePath(path);
             const cached = this.cache.get(directory);
             const known = cached && (cached.at === undefined || this.now() - cached.at < this.cacheMs);
-            // On both routes: one refused folder ends VS Code's own scan, which would otherwise walk it all again.
             if (this.budget && !known && this.guard.refuses(directory)) {
-                // An error, never an empty folder, so nothing false is shown or remembered.
                 throw new FsError('Unavailable', `${directory} was not read because something is reading every folder. Expand it again to load it.`);
             }
             const entry = await this.require(directory, 'browse');
@@ -269,7 +264,6 @@ export class ServerFileSystem {
         await this.move(join(parent, copy.name), target);
     }
 
-    /** Runs an operation that creates `target`, keeping the old one until it succeeds. */
     private async replace(target: string, overwrite: boolean, operation: () => Promise<void>): Promise<void> {
         this.clearCache();
         const existing = await this.lookup(target);
@@ -368,7 +362,6 @@ export class ServerFileSystem {
     private list(directory: string, urgency: Urgency): Promise<FileEntry[]> {
         const cached = this.cache.get(directory);
         if (cached && (cached.at === undefined || this.now() - cached.at < this.cacheMs)) {
-            // Remembered in case the request has not reached the queue yet.
             if (cached.at === undefined && urgency === 'now') {
                 cached.urgency = 'open';
             }
@@ -376,7 +369,6 @@ export class ServerFileSystem {
             return cached.entries;
         }
         const item = {} as Listing;
-        // The budget applies to the API route alone.
         item.entries = this.route(
             (files) => files.list(directory),
             () => {
@@ -400,7 +392,6 @@ export class ServerFileSystem {
         return item.entries;
     }
 
-    /** Simultaneous reads of one file share a download. */
     private download(file: string): Promise<Uint8Array> {
         let content = this.downloads.get(file);
         if (!content) {
@@ -447,7 +438,6 @@ export class ServerFileSystem {
     private keep(file: string, entry: FileEntry, data: Uint8Array): void {
         this.cachedBytes -= this.contents.get(file)?.data.length ?? 0;
         this.contents.delete(file);
-        // A size that does not match means the file changed since it was listed.
         if (data.length > MAX_CACHED_FILE || data.length !== entry.size) {
             return;
         }
@@ -462,7 +452,6 @@ export class ServerFileSystem {
         }
     }
 
-    /** There is no stat endpoint, so look the entry up in its parent's listing. */
     private async lookup(path: string, urgency: Urgency = 'now'): Promise<FileEntry | undefined> {
         if (path === '/') {
             return ROOT;

@@ -2,8 +2,7 @@ import { createWriteStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-// Pelican client API. Error messages never include request URLs or credentials,
-// because signed URLs and API keys must not end up in logs or notifications.
+// Error messages never include request URLs or credentials.
 
 export interface ServerInfo {
     uuid: string;
@@ -44,13 +43,11 @@ export class ApiError extends Error {
 export interface ApiOptions {
     fetch?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
-    /** Lets tests reach a node whose host name does not resolve locally. */
     rewriteUrl?: (url: URL) => URL;
 }
 
 const MAX_ATTEMPTS = 3;
 const MAX_RAW_CHARS = 2 * 1024 * 1024;
-/** Panel requests wait out a rate limit instead of failing. */
 const MAX_PANEL_ATTEMPTS = 6;
 const MAX_CONCURRENT = 4;
 const MAX_RETRY_WAIT_SECONDS = 60;
@@ -70,7 +67,6 @@ export function normalizePanelUrl(input: string): string {
     return url.origin + path;
 }
 
-/** Text from a panel, made safe for notifications and dialogs: no links, no control characters. */
 export function plainText(value: string, max = 100): string {
     return value
         .replace(/\p{Cc}/gu, ' ')
@@ -80,7 +76,6 @@ export function plainText(value: string, max = 100): string {
         .slice(0, max);
 }
 
-/** The machine name without its domain, limited to what the panel accepts. */
 export function deviceLabel(hostname: string): string {
     const name = hostname.split('.')[0]!.replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, 64);
     return name || 'unknown device';
@@ -93,13 +88,11 @@ export function isInsecureRemote(panelUrl: string): boolean {
     return url.protocol === 'http:' && !local;
 }
 
-/** The URI authority that identifies a panel in pelican:// addresses. */
 export function panelId(panelUrl: string): string {
     const url = new URL(panelUrl);
     return (url.host + url.pathname.replace(/\/+$/, '').replaceAll('/', '+')).toLowerCase();
 }
 
-/** Trades a one-time code from the panel's "Open in VS Code" button for a new API key. */
 export async function exchangeCode(
     panelUrl: string,
     server: string,
@@ -144,7 +137,6 @@ export class PelicanApi {
     private running = 0;
     private readonly waiting: (() => void)[] = [];
     private pausedUntil = 0;
-    /** Set while the panel reports that little of the rate limit is left. */
     private scarceUntil = 0;
 
     constructor(
@@ -157,22 +149,19 @@ export class PelicanApi {
         this.rewriteUrl = options.rewriteUrl ?? ((url) => url);
     }
 
-    /** The Origin a browser on the panel would send; Wings checks it on websockets. */
+    /** Wings checks the Origin on websockets. */
     get origin(): string {
         return new URL(this.panelUrl).origin;
     }
 
-    /** The public first part of the API key, which names it in the panel. */
     get keyIdentifier(): string {
         return this.apiKey.slice(0, 16);
     }
 
-    /** True when optional requests, such as state polling, should be skipped. */
     get busy(): boolean {
         return Date.now() < Math.max(this.pausedUntil, this.scarceUntil);
     }
 
-    /** While in the future, the panel has refused requests for being too many. */
     get limitedUntil(): number {
         return this.pausedUntil;
     }
@@ -186,7 +175,6 @@ export class PelicanApi {
         return { username: plainText(String(body.attributes.username)) };
     }
 
-    /** Where a server's SFTP is, and the part of the SFTP user name that names it. */
     async sftpDetails(uuid: string): Promise<{ host: string; port: number; identifier: string }> {
         const body = await this.json<{
             attributes: { identifier: string; sftp_details: { ip: string; alias?: string | null; port: number } };
@@ -195,7 +183,6 @@ export class PelicanApi {
         return { host: String(alias || ip), port: Number(port), identifier: String(body.attributes.identifier) };
     }
 
-    /** Fingerprints of the account's SSH keys. */
     async sshKeys(): Promise<string[]> {
         const body = await this.json<{ data: { attributes: { fingerprint: string } }[] }>('GET', '/account/ssh-keys');
         return body.data.map(({ attributes }) => String(attributes.fingerprint));
@@ -209,10 +196,8 @@ export class PelicanApi {
         await this.request('DELETE', `/account/ssh-keys/${encodeURIComponent(fingerprint)}`);
     }
 
-    /** Own and subuser servers, plus the ones an admin role can reach (empty for everyone else). */
     async listServers(): Promise<ServerInfo[]> {
         const own = await this.serverPages({});
-        // A rate limit must not look like having no servers.
         const admin = await this.serverPages({ type: 'admin-all' }).catch((error: ApiError) => {
             if (error.status === 429) {
                 throw error;
@@ -236,7 +221,6 @@ export class PelicanApi {
         }
     }
 
-    /** Also finds servers that an administrator can access but that are not in their own list. */
     async server(uuid: string): Promise<ServerInfo> {
         const body = await this.json<{ attributes: Record<string, unknown> }>('GET', server(uuid));
         return serverInfo(body.attributes);
@@ -252,7 +236,7 @@ export class PelicanApi {
     }
 
     async websocket(uuid: string): Promise<WebsocketCredentials> {
-        // Its own, much smaller limit per server, which must not stall everything else.
+        // This endpoint has its own small limit per server, which must not stall everything else.
         const body = await this.json<{ data: WebsocketCredentials }>('GET', `${server(uuid)}/websocket`, { ownLimit: true });
         const socket = this.checkNodeUrl(body.data.socket, 'ws:', 'wss:');
         return { token: body.data.token, socket: socket.toString() };
@@ -272,10 +256,7 @@ export class PelicanApi {
         }));
     }
 
-    /**
-     * Reads the exact bytes of a file through a signed download URL. The panel's
-     * "contents" endpoint is not used: it converts to UTF-8 and has a size limit.
-     */
+    /** The panel's "contents" endpoint converts to UTF-8 and has a size limit. */
     async downloadFile(uuid: string, file: string): Promise<Uint8Array> {
         // The panel URL-decodes this value a second time, so protect literal "%".
         const body = await this.json<{ attributes: { url: string } }>('GET', `${server(uuid)}/files/download`, {
@@ -285,12 +266,10 @@ export class PelicanApi {
         return new Uint8Array(await response.arrayBuffer());
     }
 
-    /** Writes through the panel, which limits the request size. */
     async writeFile(uuid: string, file: string, content: Uint8Array): Promise<void> {
         await this.request('POST', `${server(uuid)}/files/write`, { query: { file }, bytes: content });
     }
 
-    /** Writes through a signed upload URL, straight to the node. */
     async uploadFile(uuid: string, directory: string, name: string, content: Uint8Array): Promise<void> {
         const body = await this.json<{ attributes: { url: string } }>('GET', `${server(uuid)}/files/upload`);
         const url = new URL(body.attributes.url);
@@ -300,7 +279,6 @@ export class PelicanApi {
         await this.node(url.toString(), { method: 'POST', body: form });
     }
 
-    /** Streams to disk, so large files are not held in memory. */
     async downloadTo(uuid: string, file: string, destination: string, signal?: AbortSignal): Promise<void> {
         const body = await this.json<{ attributes: { url: string } }>('GET', `${server(uuid)}/files/download`, {
             query: { file: file.replaceAll('%', '%25') },
@@ -318,7 +296,6 @@ export class PelicanApi {
         await this.node(url.toString(), { method: 'POST', body: form }, signal);
     }
 
-    /** Any client API call, for AI scripts. A string body is sent as it is. */
     async raw(
         method: string,
         path: string,
@@ -345,7 +322,6 @@ export class PelicanApi {
         }
     }
 
-    /** Returns the name of the archive, which is written to `root`. */
     async compress(uuid: string, root: string, files: string[], name?: string): Promise<string> {
         const body = await this.json<{ attributes: { name: string } }>('POST', `${server(uuid)}/files/compress`, {
             json: { root, files, name, extension: 'tar.gz' },
@@ -354,7 +330,6 @@ export class PelicanApi {
         return String(body.attributes.name);
     }
 
-    /** Extracts into `root`, overwriting what is there. */
     async decompress(uuid: string, root: string, file: string): Promise<void> {
         await this.request('POST', `${server(uuid)}/files/decompress`, { json: { root, file }, slow: true });
     }
@@ -367,7 +342,6 @@ export class PelicanApi {
         await this.request('POST', `${server(uuid)}/files/delete`, { json: { root, files } });
     }
 
-    /** `from` and `to` are relative to the server root; moving between folders is allowed. */
     async rename(uuid: string, from: string, to: string): Promise<void> {
         const strip = (path: string) => path.replace(/^\/+/, '');
         await this.request('PUT', `${server(uuid)}/files/rename`, {
@@ -375,7 +349,6 @@ export class PelicanApi {
         });
     }
 
-    /** Copies a file next to itself under a name chosen by Wings. */
     async copyFile(uuid: string, location: string): Promise<void> {
         await this.request('POST', `${server(uuid)}/files/copy`, { json: { location } });
     }
@@ -418,7 +391,6 @@ export class PelicanApi {
         }
     }
 
-    /** Hands the slot to the next in line. */
     private release(): void {
         const next = this.waiting.shift();
         if (next) {
@@ -486,13 +458,12 @@ export class PelicanApi {
                 return response;
             }
             const retryAfter = parseRetryAfter(response.headers.get('Retry-After'));
-            // A real panel answers "0" at the end of its window while still refusing, so the wait grows.
+            // A real panel answers "Retry-After: 0" while still refusing, so the wait grows.
             const wait = Math.max(retryAfter ?? attempt, attempt - 1, 1);
             if (response.status === 429 && shared) {
                 this.pausedUntil = Math.max(this.pausedUntil, Date.now() + wait * 1000);
             }
             if (response.status === 429 && attempt < attempts && wait <= MAX_RETRY_WAIT_SECONDS) {
-                // Shared requests wait in acquire(), together with everything queued behind them.
                 if (!shared) {
                     await this.sleep(wait * 1000);
                 }
@@ -505,11 +476,8 @@ export class PelicanApi {
 
 interface RequestOptions {
     signal?: AbortSignal;
-    /** The node may take minutes. */
     slow?: boolean;
-    /** Gives up at once when rate limited. */
     background?: boolean;
-    /** The endpoint is limited separately from the rest of the API. */
     ownLimit?: boolean;
     query?: Record<string, string>;
     json?: unknown;
@@ -548,9 +516,7 @@ async function describe(response: Response, target: string): Promise<string> {
     try {
         const body = (await response.json()) as { errors?: { detail?: string }[]; error?: string };
         detail = plainText(String(body.errors?.[0]?.detail ?? body.error ?? ''), 200);
-    } catch {
-        // Not JSON, for example a proxy error page.
-    }
+    } catch {}
     const summary: Record<number, string> = {
         401: 'The API key was rejected',
         403: 'Permission denied',

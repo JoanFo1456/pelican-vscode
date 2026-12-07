@@ -29,7 +29,6 @@ export class ServerTree implements vscode.TreeDataProvider<Node> {
     private readonly changed = new vscode.EventEmitter<Node | undefined>();
     readonly onDidChangeTreeData = this.changed.event;
     private nodes: ServerNode[] = [];
-    /** Recently seen states, so a redrawn tree does not ask for every server again. */
     private readonly states = new Map<string, { state: string; at: number }>();
 
     private readonly lists = new Map<string, ServerList>();
@@ -104,7 +103,6 @@ export class ServerTree implements vscode.TreeDataProvider<Node> {
                 (server): ServerNode => ({ kind: 'server', panel, server, state: this.states.get(`${panel}/${server.uuid}`)?.state }),
             );
             this.nodes.push(...nodes);
-            // The welcome text "no servers" is only true after the panel has said so.
             void vscode.commands.executeCommand('setContext', 'pelican.noServers', !message && nodes.length === 0);
             if (message) {
                 return [{ kind: 'message', text: message }, ...nodes];
@@ -116,7 +114,6 @@ export class ServerTree implements vscode.TreeDataProvider<Node> {
         }
     }
 
-    /** A few at a time: each state is one request against the rate limit. */
     private async loadStates(nodes: ServerNode[]): Promise<void> {
         const stale = (n: ServerNode) => Date.now() - (this.states.get(`${n.panel}/${n.server.uuid}`)?.at ?? 0) > STATE_MS;
         const queue = nodes.filter((n) => !n.server.suspended && !n.server.status && stale(n));

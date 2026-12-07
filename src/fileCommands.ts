@@ -1,4 +1,3 @@
-// The Explorer actions on server files.
 import * as vscode from 'vscode';
 import { plainText } from './api';
 import { PelicanFileSystemProvider } from './fileSystemProvider';
@@ -21,7 +20,6 @@ export function registerFileCommands(
     files: PelicanFileSystemProvider,
     pickServer: (title: string) => Promise<ServerTarget | undefined>,
 ): vscode.Disposable[] {
-    /** Explorer menus pass the clicked file and then the whole selection. */
     const command = (name: string, handler: (uris: vscode.Uri[]) => Promise<void>) =>
         vscode.commands.registerCommand(`pelican.${name}`, async (clicked?: vscode.Uri, selected?: vscode.Uri[]) => {
             const uris = (selected?.length ? selected : clicked ? [clicked] : []).filter((u) => u.scheme === 'pelican');
@@ -71,7 +69,7 @@ export function registerFileCommands(
                 }
             }
             await withProgress(`${verb} ${plainText(basename(source))} to ${plainText(to.name)}`, (context) =>
-                transfer({ from, source, to, target, move, replace }, context),
+                transfer({ from, source, to, target, move, replace }, { ...context, confirm: (state) => confirmMove(from.name, state) }),
             );
             files.changedOutside(uri, root.with({ path: `${root.path}${target}` }));
         }
@@ -150,13 +148,21 @@ export function registerFileCommands(
     ];
 }
 
+export async function confirmMove(server: string, state: string): Promise<boolean> {
+    const answer = await vscode.window.showWarningMessage(
+        `${plainText(server)} is ${plainText(state)}. Move anyway?`,
+        { modal: true, detail: 'Changes the server makes during the move can be lost.' },
+        'Move Anyway',
+    );
+    return answer === 'Move Anyway';
+}
+
 async function askConflict(message: string, list?: string[]): Promise<'replace' | 'keep' | undefined> {
     const detail = list?.slice(0, 10).map((path) => plainText(path)).join('\n');
     const answer = await vscode.window.showWarningMessage(message, { modal: true, detail }, 'Keep Both', 'Replace');
     return answer === 'Replace' ? 'replace' : answer === 'Keep Both' ? 'keep' : undefined;
 }
 
-/** Walks the folders of a server in a QuickPick. */
 async function pickFolder(server: ServerSide, title: string): Promise<string | undefined> {
     let directory = '/';
     for (;;) {

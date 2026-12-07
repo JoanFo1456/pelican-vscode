@@ -6,7 +6,6 @@ import { FilesApi, ServerFileSystem } from '../src/fsCore';
 const entry = (name: string, isFile = false): FileEntry => ({ name, size: 2, isFile, isSymlink: false, created: 0, modified: 0 });
 const SKIP = ['libraries', 'cache', '.cache', '.paper', 'versions', 'node_modules'];
 
-/** A Paper server: a few folders a person uses, and a deep tree of libraries. */
 function paper(top = 'libraries') {
     const tree = new Map<string, FileEntry[]>([
         ['/', [entry(top), entry('config'), entry('plugins'), entry('server.properties', true)]],
@@ -45,13 +44,11 @@ function setup(tree = paper(), busy = () => false) {
     return { fs, requests, crawls };
 }
 
-/** Walks everything it can, a whole level at once. */
 async function crawl(fs: ServerFileSystem, directory = '/'): Promise<void> {
     const entries = await fs.readDirectory(directory).catch(() => []);
     await Promise.all(entries.filter((e) => !e.isFile).map((e) => crawl(fs, `${directory === '/' ? '' : directory}/${e.name}`)));
 }
 
-/** How long, in fake time, until the promise settles. */
 async function timeTo(promise: Promise<unknown>): Promise<number> {
     const start = Date.now();
     let done: number | undefined;
@@ -109,7 +106,6 @@ describe('a crawler walking the workspace', () => {
         const t = setup(tree);
         void crawl(t.fs);
         await vi.advanceTimersByTimeAsync(20_000);
-        // A skipped folder the crawler never came across.
         tree.set('/config', [entry('cache')]);
         tree.set('/config/cache', [entry('x.jar', true)]);
         await timeTo(t.fs.readDirectory('/config'));
@@ -127,7 +123,7 @@ describe('a scanner that stops at the first error, like VS Code\'s JS/TS Chat Fe
     it('ends after the first refused folder, on the SFTP route too', async () => {
         const tree = paper();
         const listed: string[] = [];
-        const direct = { available: async () => true, list: async (path: string) => (listed.push(path), tree.get(path) ?? []) };
+        const direct = { list: async (path: string) => (listed.push(path), tree.get(path) ?? []) };
         const fs = new ServerFileSystem({} as FilesApi, 'u', { direct: direct as never, budget: new ListingBudget(), skip: () => SKIP });
         const walk = async (directory: string): Promise<void> => {
             for (const e of await fs.readDirectory(directory)) {

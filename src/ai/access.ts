@@ -1,4 +1,3 @@
-// VS Code side of AI access: off until the user enables it.
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { panelId, Panels } from '../panels';
@@ -30,14 +29,12 @@ export function registerAiAccess(context: vscode.ExtensionContext, panels: Panel
     };
 
     const registerTools = () => {
-        // Copilot and other chat features.
         if (tools.length > 0 || !vscode.lm?.registerTool) {
             return;
         }
         tools = ['search', 'execute'].map((name) =>
             vscode.lm.registerTool(`pelican_${name}`, {
                 invoke: async (options, token) => {
-                    // The token is gone as soon as any window disables access.
                     if (!enabled() || !(await context.secrets.get(TOKEN))) {
                         throw new Error('Pelican AI access is disabled.');
                     }
@@ -67,7 +64,6 @@ export function registerAiAccess(context: vscode.ExtensionContext, panels: Panel
             await context.globalState.update(PORT, server.port);
             log.info(`AI access: MCP server on http://127.0.0.1:${server.port}/mcp`);
         } catch (error) {
-            // Usually another VS Code window already serves this port.
             log.warn(`AI access: port ${port} is not available (${(error as { code?: string }).code ?? (error as Error).message}).`);
         }
     };
@@ -85,7 +81,6 @@ export function registerAiAccess(context: vscode.ExtensionContext, panels: Panel
 
     context.subscriptions.push(
         { dispose: stop },
-        // Takes over when the window that was serving has closed, and notices Disable from another window.
         vscode.window.onDidChangeWindowState((state) => {
             if (state.focused) {
                 void apply();
@@ -123,7 +118,6 @@ export function registerAiAccess(context: vscode.ExtensionContext, panels: Panel
         }),
         vscode.commands.registerCommand('pelican.disableAi', async () => {
             await context.globalState.update(ENABLED, false);
-            // A new token next time, so earlier setups stop working.
             await context.secrets.delete(TOKEN);
             await apply();
             void vscode.window.showInformationMessage('Pelican: AI access is off.');

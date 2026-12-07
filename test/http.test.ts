@@ -3,7 +3,6 @@ import { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PelicanApi } from '../src/api';
 
-// The real fetch against a local server, to check what actually goes on the wire.
 const seen: { method: string; url: string; auth?: string; type: string; body: Buffer }[] = [];
 let limited = false;
 let base = '';

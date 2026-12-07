@@ -1,4 +1,3 @@
-// The two tools, shared by the MCP server and the VS Code language model tools.
 import { searchOperations } from './catalog';
 import { createGateway, GatewayDeps, MAX_REQUESTS } from './gateway';
 import { LIMITS, runScript } from './sandbox';
@@ -37,7 +36,6 @@ export async function callTool(name: string, args: unknown, deps: GatewayDeps, s
     if (name !== 'execute' || typeof input.code !== 'string' || input.code.length > 20_000) {
         return { text: 'Unknown tool, or no code of at most 20000 characters.', isError: true };
     }
-    // Ending the run also stops requests that are still queued behind the rate limit.
     const run = new AbortController();
     const stop = () => run.abort();
     signal?.addEventListener('abort', stop);

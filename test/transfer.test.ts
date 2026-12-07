@@ -7,9 +7,8 @@ import { ApiError, PelicanApi } from '../src/api';
 import { basename, dirname, join } from '../src/fsCore';
 import { Cancelled, downloadToComputer, extract, freeName, ServerSide, transfer, TransferApi, uploadFromComputer } from '../src/transfer';
 
-/** One server in memory. Archives are JSON of the paths they hold. */
 class Fake implements TransferApi {
-    files = new Map<string, string | null>(); // null is a directory
+    files = new Map<string, string | null>();
     log: string[] = [];
     fail: Partial<Record<string, ApiError>> = {};
     truncate = false;
@@ -27,6 +26,9 @@ class Fake implements TransferApi {
     }
     private under(path: string) {
         return [...this.files].filter(([p]) => p === path || p.startsWith(`${path}/`));
+    }
+    async serverState() {
+        return 'offline';
     }
     async listFiles(_: string, directory: string) {
         this.call('list', directory);

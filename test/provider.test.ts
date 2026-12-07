@@ -3,7 +3,6 @@ import type * as vscodeTypes from 'vscode';
 import { PelicanFileSystemProvider } from '../src/fileSystemProvider';
 import { panelId, Panels } from '../src/panels';
 
-// Just enough of the VS Code API for the adapter.
 vi.mock('vscode', () => {
     class EventEmitter {
         private listeners: ((value: unknown) => void)[] = [];

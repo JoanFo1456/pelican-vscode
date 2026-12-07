@@ -1,6 +1,3 @@
-// A compact description of the client API, curated from the panel's routes/api-client.php.
-// Paths are relative to /api/client; {server} is a server uuid.
-
 export interface Operation {
     method: 'GET' | 'POST' | 'PUT' | 'DELETE';
     path: string;
@@ -59,9 +56,7 @@ export const OPERATIONS: Operation[] = [
     op('POST', `${s}/network/allocations/{allocation}/primary`, 'Make an allocation primary'),
     op('DELETE', `${s}/network/allocations/{allocation}`, 'Remove an allocation'),
     op('GET', `${s}/users`, 'List subusers'),
-    op('POST', `${s}/users`, 'Invite a subuser', '{email, permissions:[]}'),
     op('GET', `${s}/users/{user}`, 'View a subuser'),
-    op('POST', `${s}/users/{user}`, 'Change subuser permissions', '{permissions:[]}'),
     op('DELETE', `${s}/users/{user}`, 'Remove a subuser'),
     op('GET', `${s}/backups`, 'List backups'),
     op('POST', `${s}/backups`, 'Create a backup', '{name?, ignored?, is_locked?}'),
@@ -78,7 +73,6 @@ export const OPERATIONS: Operation[] = [
     op('PUT', `${s}/settings/docker-image`, 'Change the docker image', '{docker_image}'),
 ];
 
-/** Operations matching words of the query, best first. */
 export function searchOperations(query: string, limit = 20): Operation[] {
     const words = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     if (words.length === 0) {

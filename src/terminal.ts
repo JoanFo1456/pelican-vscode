@@ -31,7 +31,7 @@ export function consoleOptions(
 
     const pty: vscode.Pseudoterminal = {
         onDidWrite: written.event,
-        // Output written before open() is dropped by VS Code, so connect here.
+        // VS Code drops output written before open().
         open: (size) => {
             if (size) {
                 editor.resize(size.columns);
@@ -56,11 +56,9 @@ export function consoleOptions(
         setDimensions: (size) => editor.resize(size.columns),
     };
 
-    // Transient: a console cannot be revived after a reload, so VS Code should not restore an empty one.
     return { name: `Pelican: ${name}`, pty, iconPath: new vscode.ThemeIcon('server'), isTransient: true };
 }
 
-/** For a terminal VS Code insists on creating although the user backed out: it closes at once. */
 export function closedTerminalOptions(): vscode.ExtensionTerminalOptions {
     const closed = new vscode.EventEmitter<number | void>();
     const written = new vscode.EventEmitter<string>();

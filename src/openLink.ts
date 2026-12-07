@@ -1,5 +1,4 @@
-// vscode://joanfo.pelican-servers/open links. Any website can create one, so nothing in it is trusted.
-// No VS Code imports, so the flow is testable.
+// Any website can create an open link, so nothing in it is trusted.
 
 import { ApiError, normalizePanelUrl, panelId, plainText, ServerInfo } from './api';
 
@@ -7,7 +6,6 @@ export interface OpenLink {
     panelUrl: string;
     server: string;
     code: string;
-    /** A file to open, or a folder to show, inside the server. */
     target?: LinkTarget;
 }
 
@@ -16,16 +14,13 @@ export interface LinkTarget {
     isFile: boolean;
 }
 
-/** A base64url path, relative to the server root and unable to leave it. */
 function decodePath(encoded: string): string {
     let path = '';
     try {
         if (/^[A-Za-z0-9_-]{1,5500}$/.test(encoded)) {
             path = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(encoded, 'base64url'));
         }
-    } catch {
-        // Not UTF-8.
-    }
+    } catch {}
     const unsafe = /[\p{Cc}\p{Cf}\\]/u.test(path) || path.split('/').some((part) => part === '' || part === '.' || part === '..');
     if (unsafe || path.length > 4096) {
         throw new Error('The link has no valid path.');
@@ -73,13 +68,11 @@ export interface LinkClient {
 }
 
 export interface OpenLinkDeps {
-    /** The client of an already signed-in panel. */
     api(panel: string): Promise<LinkClient | undefined>;
     confirm(panelUrl: string): Promise<boolean>;
     exchange(link: OpenLink): Promise<{ apiKey: string; username: string }>;
     connect(panelUrl: string, apiKey: string): LinkClient;
     confirmAccount(panelUrl: string, username: string, serverName: string): Promise<boolean>;
-    /** Identifier of the key an earlier link created for this device. */
     linkKey(panel: string): string | undefined;
     save(panelUrl: string, apiKey: string): Promise<void>;
     open(panel: string, server: ServerInfo, message?: string, target?: LinkTarget): Promise<void>;
@@ -93,7 +86,6 @@ export async function handleOpenLink(link: OpenLink, deps: OpenLinkDeps): Promis
             await deps.open(panel, await signedIn.server(link.server), undefined, link.target);
             return;
         } catch (error) {
-            // A revoked key would otherwise leave no way in, so offer to sign in again.
             if (!(error instanceof ApiError && error.status === 401)) {
                 throw error;
             }
@@ -123,10 +115,19 @@ export async function handleOpenLink(link: OpenLink, deps: OpenLinkDeps): Promis
         return;
     }
     if (previous && previous !== client.keyIdentifier) {
-        // Already deleted, or another account's: nothing to do either way.
         await client.revokeKey(previous).catch(() => undefined);
     }
     await deps.open(panel, server, `Pelican: signed in as ${plainText(username)}.`, link.target);
+}
+
+export async function revokeLinkKey(client: Pick<LinkClient, 'revokeKey'>, identifier: string | undefined): Promise<void> {
+    if (identifier) {
+        await client.revokeKey(identifier).catch((error: unknown) => {
+            if (!(error instanceof ApiError && (error.status === 401 || error.status === 404))) {
+                throw error;
+            }
+        });
+    }
 }
 
 async function discard(client: LinkClient): Promise<void> {
@@ -137,7 +138,6 @@ async function discard(client: LinkClient): Promise<void> {
     }
 }
 
-/** Adding a workspace folder can restart the extension; this remembers what to finish afterwards. */
 export interface PendingOpen {
     uri: string;
     at: number;

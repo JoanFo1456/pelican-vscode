@@ -2,9 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError, FileEntry } from '../src/api';
 import { FilesApi, normalizePath, PANEL_WRITE_LIMIT, ServerFileSystem } from '../src/fsCore';
 
-/** In-memory stand-in with the semantics of the Wings endpoints. */
 class FakeApi implements FilesApi {
-    files = new Map<string, Uint8Array | null>(); // null is a directory
+    files = new Map<string, Uint8Array | null>();
     log: string[] = [];
     fail: Record<string, ApiError> = {};
 

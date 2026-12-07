@@ -1,4 +1,3 @@
-// Wings console websocket protocol. Tokens are never written to the output.
 import { ApiError, WebsocketCredentials } from './api';
 
 export interface Socket {
@@ -15,9 +14,7 @@ export interface Socket {
 export type SocketFactory = (url: string, origin: string) => Socket;
 
 export interface ConsoleHandlers {
-    /** Text produced by the server. May contain escape sequences. */
     output(line: string): void;
-    /** Problems reported by the extension or Wings. */
     notice(text: string): void;
     status(state: string): void;
 }
@@ -48,7 +45,6 @@ export class ConsoleSession {
     private failures = 0;
     private jwtErrors = 0;
     private state = '';
-    /** Connection problems already shown, so retries do not repeat them. */
     private readonly reported = new Set<string>();
     private reconnectTimer?: ReturnType<typeof setTimeout>;
     private pingTimer?: ReturnType<typeof setInterval>;
@@ -59,7 +55,6 @@ export class ConsoleSession {
 
     constructor(private readonly options: ConsoleOptions) {}
 
-    /** True once reconnecting has been given up; `start` tries again. */
     get isStopped(): boolean {
         return this.stopped;
     }
@@ -122,7 +117,6 @@ export class ConsoleSession {
         const socket = this.options.createSocket(url, this.options.origin);
         this.socket = socket;
         let alive = true;
-        // Listeners of a replaced socket must not affect the current one.
         const current = () => this.socket === socket;
 
         socket.on('open', () => {
@@ -235,7 +229,7 @@ export class ConsoleSession {
             this.giveUp();
             return;
         }
-        // Wings reports an expired token this way too. A new token normally fixes it.
+        // Wings reports an expired token this way too.
         if (++this.jwtErrors > MAX_JWT_ERRORS) {
             this.notice('Wings keeps rejecting the token.');
             this.dropSocket()?.close();
@@ -257,7 +251,6 @@ export class ConsoleSession {
                 this.send('auth', token);
             }
         } catch (error) {
-            // Wings repeats the expiry notice, and closing leads to a reconnect.
             this.notice(`Could not renew the console token. ${(error as Error).message}`);
         } finally {
             this.refreshing = false;

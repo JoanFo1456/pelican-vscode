@@ -1,4 +1,3 @@
-// The sidebar's server list, which must say something useful while the panel is refusing requests.
 import { ServerInfo } from './api';
 
 export interface ListApi {
@@ -8,7 +7,6 @@ export interface ListApi {
 
 export interface ServerListing {
     servers: ServerInfo[];
-    /** Why the list may be missing or old. */
     message?: string;
 }
 
@@ -18,7 +16,6 @@ export class ServerList {
     private known: ServerInfo[] = [];
     private loading: Promise<ServerInfo[]> | undefined;
 
-    /** `later` is called when a list that was too slow has arrived or failed. */
     async load(api: ListApi, later: () => void): Promise<ServerListing> {
         if (!this.loading) {
             const loading = api.listServers().then((servers) => (this.known = servers));

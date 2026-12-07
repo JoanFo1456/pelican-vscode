@@ -427,6 +427,12 @@
             "Always the panel API."
           ],
           "description": "How files are reached. Takes effect for new connections after reloading the window."
+        },
+        "pelican.showWorkspaceConfig": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Show `.vscode` folders and `*.code-workspace` files of servers. Their contents can configure your VS Code and run commands on your computer, so only enable this for servers whose files you trust."
         }
       }
     },

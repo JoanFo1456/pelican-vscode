@@ -25,7 +25,6 @@ function files(direct: Partial<DirectFiles>) {
     } as unknown as FilesApi;
     const used: string[] = [];
     const route: DirectFiles = {
-        available: async () => true,
         list: async (path) => (used.push(`list ${path}`), [entry('a.txt'), entry('dir', false)]),
         read: async (path) => (used.push(`read ${path}`), new Uint8Array(2)),
         write: async (path) => void used.push(`write ${path}`),
@@ -55,7 +54,7 @@ describe('files over SFTP', () => {
         const fail = async () => {
             throw new NotDirect('down');
         };
-        const t = files({ available: async () => false, list: fail, read: fail, write: fail });
+        const t = files({ list: fail, read: fail, write: fail });
         await t.fs.readFile('/a.txt');
         await t.fs.writeFile('/a.txt', new Uint8Array(1), { create: true, overwrite: true });
         expect(t.api).toEqual(['list /', 'download /a.txt', 'write /a.txt']);
@@ -174,7 +173,6 @@ describe('SFTP sign-in', () => {
     });
 
     it('only makes keys that work and that the panel can delete', () => {
-        // Enough to meet the 1 in 256 that ssh2 gets wrong.
         for (let i = 0; i < 2000; i++) {
             expect(generateKey('x').fingerprint).toMatch(/^[A-Za-z0-9+]{43}$/);
         }
@@ -185,7 +183,7 @@ describe('SFTP sign-in', () => {
             throw new ApiError('Rate limited.', 429);
         });
         const session = new SftpSession({ target, log: () => {} });
-        expect(await session.available()).toBe(false);
+        await expect(session.list('/')).rejects.toBeInstanceOf(NotDirect);
         await expect(session.list('/')).rejects.toBeInstanceOf(NotDirect);
         expect(target).toHaveBeenCalledTimes(1);
     });

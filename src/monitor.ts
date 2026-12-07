@@ -1,21 +1,17 @@
-// Keeps the state of the servers open in this window current. No VS Code imports, so it is testable.
 import { ApiError } from './api';
 import { sameServer, ServerRef } from './servers';
 
-/** The panel caches resource usage for 20 seconds, and the rate limit is shared with file access. */
 export const POLL_MS = 30_000;
 
 export interface MonitorOptions {
     fetch(server: ServerRef): Promise<string>;
     changed(server: ServerRef, state: string): void;
-    /** False skips a round, for example while the window is in the background. */
     active(): boolean;
 }
 
 export class StateMonitor {
     private targets: ServerRef[] = [];
     private readonly states = new Map<string, string>();
-    /** Until when a polled value may not replace a newer one. */
     private readonly held = new Map<string, number>();
     private timer?: ReturnType<typeof setTimeout>;
     private polling = false;
@@ -39,13 +35,11 @@ export class StateMonitor {
         }
     }
 
-    /** A live value from a console or a power action; fresher than the panel's cache. */
     report(server: ServerRef, state: string): void {
         this.held.set(key(server), Date.now() + POLL_MS);
         this.set(server, state);
     }
 
-    /** Polls only if the last answer is old, for events that may repeat quickly. */
     async refresh(): Promise<void> {
         if (Date.now() - this.polledAt >= POLL_MS) {
             await this.poll();

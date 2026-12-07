@@ -1,23 +1,19 @@
-// One pooled SFTP connection to one server, independent of the VS Code API.
-// Wings chroots the session to the server's folder, so paths are those of the file system.
+// Wings chroots the SFTP session to the server's folder.
 import { createHash } from 'node:crypto';
 import { Client, SFTPWrapper, Stats, utils } from 'ssh2';
 import { ApiError, FileEntry } from '../api';
-import { DirectFiles, join, NotDirect } from '../fsCore';
+import { DirectFiles, join, MAX_READ_SIZE, NotDirect } from '../fsCore';
 
 export interface SftpTarget {
     host: string;
     port: number;
     username: string;
     privateKey: string;
-    /** False refuses the node. */
     trust(fingerprint: string): boolean;
-    /** Called when sign-in is refused. True to try once more. */
     refused?(): Promise<boolean>;
 }
 
 export interface SessionOptions {
-    /** Undefined when SFTP is not to be used. */
     target(): Promise<SftpTarget | undefined>;
     log(message: string): void;
     idleMs?: number;
@@ -27,7 +23,6 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const OPERATION_TIMEOUT_MS = 60_000;
 const IDLE_MS = 60_000;
 const RETRY_MS = 60_000;
-/** The panel limits failed sign-ins per server, so a refusal is not repeated soon. */
 const REFUSED_RETRY_MS = 5 * 60_000;
 const MAX_OPERATIONS = 8;
 const CHUNK = 32 * 1024;
@@ -39,7 +34,7 @@ const MODE_LINK = 0o120000;
 
 export const fingerprint = (publicKey: Buffer) => createHash('sha256').update(publicKey).digest('base64').replace(/=+$/, '');
 
-/** An ed25519 pair whose fingerprint fits in a URL path: the panel cannot delete one containing "/". */
+/** The panel cannot delete a key whose fingerprint contains "/". */
 export function generateKey(comment: string): { privateKey: string; publicKey: string; fingerprint: string } {
     for (;;) {
         const pair = utils.generateKeyPairSync('ed25519', { comment });
@@ -70,15 +65,6 @@ export class SftpSession implements DirectFiles {
 
     constructor(private readonly options: SessionOptions) {}
 
-    async available(): Promise<boolean> {
-        try {
-            await this.connect();
-            return true;
-        } catch {
-            return false;
-        }
-    }
-
     close(): void {
         clearTimeout(this.idle);
         const connection = this.connection;
@@ -99,7 +85,6 @@ export class SftpSession implements DirectFiles {
                         const isSymlink = (attrs.mode & MODE_TYPE) === MODE_LINK;
                         let shown = attrs;
                         if (isSymlink) {
-                            // Follows the link; a broken one stays a file.
                             shown = await call<Stats>((done) => sftp.stat(join(path, filename), done as never)).catch(() => attrs);
                         }
                         const modified = shown.mtime * 1000;
@@ -121,6 +106,9 @@ export class SftpSession implements DirectFiles {
             const handle = await call<Buffer>((done) => sftp.open(path, 'r', done));
             try {
                 const { size } = await call<Stats>((done) => sftp.fstat(handle, done as never));
+                if (size > MAX_READ_SIZE) {
+                    throw new ApiError(`${path} is larger than 100 MiB and cannot be opened.`, 413);
+                }
                 const data = Buffer.alloc(size);
                 await chunks(size, async (start, length) => {
                     for (let at = start; at < start + length; ) {
@@ -140,7 +128,7 @@ export class SftpSession implements DirectFiles {
         });
     }
 
-    /** Rewrites in place, as the panel does, so an existing file keeps its permissions. */
+    /** Rewrites in place, so an existing file keeps its permissions. */
     write(path: string, content: Uint8Array): Promise<void> {
         return this.run(async (sftp) => {
             const handle = await call<Buffer>((done) => sftp.open(path, 'w', done));
@@ -159,12 +147,10 @@ export class SftpSession implements DirectFiles {
         return this.run((sftp) => call<void>((done) => sftp.mkdir(path, done as never)));
     }
 
-    /** Wings removes a folder with everything in it, and a link rather than its target. */
     delete(path: string, folder: boolean): Promise<void> {
         return this.run((sftp) => call<void>((done) => (folder ? sftp.rmdir(path, done as never) : sftp.unlink(path, done as never))));
     }
 
-    /** Fails when the target exists. */
     rename(from: string, to: string): Promise<void> {
         return this.run((sftp) => call<void>((done) => sftp.rename(from, to, done as never)));
     }
@@ -187,6 +173,9 @@ export class SftpSession implements DirectFiles {
             });
             return await Promise.race([operation(sftp), late]);
         } catch (error) {
+            if (error instanceof ApiError) {
+                throw error;
+            }
             const code = (error as { code?: unknown }).code;
             if (code === 2) {
                 throw new ApiError('Not found.', 404);
@@ -194,7 +183,6 @@ export class SftpSession implements DirectFiles {
             if (code === 3) {
                 throw new ApiError('Permission denied.', 403);
             }
-            // Anything else, including a refusal without a reason: the API is asked instead.
             throw error instanceof NotDirect ? error : new NotDirect((error as Error).message);
         } finally {
             clearTimeout(timer);
@@ -226,7 +214,6 @@ export class SftpSession implements DirectFiles {
             throw new NotDirect('SFTP failed recently.');
         }
         const target = await this.options.target().catch((error: Error) => {
-            // Setting up costs panel requests, so it is not tried for every file.
             this.blockedUntil = Date.now() + RETRY_MS;
             throw new NotDirect(error.message);
         });
@@ -276,7 +263,6 @@ export class SftpSession implements DirectFiles {
     }
 }
 
-/** Runs `work` over a file's chunks, several at a time. */
 async function chunks(size: number, work: (start: number, length: number) => Promise<void>): Promise<void> {
     let next = 0;
     const worker = async () => {

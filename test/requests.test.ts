@@ -4,7 +4,6 @@ import { FilesApi, ServerFileSystem } from '../src/fsCore';
 
 const entry = (name: string, isFile = true): FileEntry => ({ name, size: 2, isFile, isSymlink: false, created: 0, modified: 0 });
 
-/** A server root with a .vscode folder only when asked for. Every call is a panel request. */
 function server(tree: Record<string, FileEntry[]>) {
     const requests: string[] = [];
     const api = {
@@ -40,7 +39,6 @@ const PROBES = [
     '/node_modules/typescript/package.json',
 ];
 
-/** What VS Code does with a new folder: lists it, then keeps probing the same paths for half a minute. */
 async function openFolder(fs: ServerFileSystem, advance: (ms: number) => void) {
     await fs.readDirectory('/');
     for (let round = 0; round < 7; round++) {
