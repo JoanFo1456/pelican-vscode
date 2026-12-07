@@ -1,0 +1,224 @@
+{
+  "name": "pelican-servers",
+  "displayName": "Pelican Servers (unofficial)",
+  "description": "Edit Pelican Panel game server files as a VS Code workspace and use the server console in the terminal.",
+  "version": "0.1.0",
+  "publisher": "JoanFo",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "icon": "media/icon.png",
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "pelican",
+    "game server",
+    "console",
+    "remote files",
+    "minecraft"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "ui",
+    "workspace"
+  ],
+  "capabilities": {
+    "virtualWorkspaces": true,
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "activationEvents": [
+    "onFileSystem:pelican"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "pelican",
+          "title": "Pelican",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "pelican": [
+        {
+          "id": "pelican.servers",
+          "name": "Servers"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "pelican.servers",
+        "contents": "Connect to a Pelican Panel with a client API key.\n[Sign In](command:pelican.signIn)",
+        "when": "!pelican.signedIn"
+      },
+      {
+        "view": "pelican.servers",
+        "contents": "No servers are available to this account.\n[Refresh](command:pelican.refresh)",
+        "when": "pelican.signedIn"
+      }
+    ],
+    "commands": [
+      {
+        "command": "pelican.signIn",
+        "title": "Sign In",
+        "category": "Pelican",
+        "icon": "$(add)"
+      },
+      {
+        "command": "pelican.signOut",
+        "title": "Sign Out",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.refresh",
+        "title": "Refresh",
+        "category": "Pelican",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "pelican.openFiles",
+        "title": "Open Files",
+        "category": "Pelican",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "pelican.openConsole",
+        "title": "Open Console",
+        "category": "Pelican",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "pelican.start",
+        "title": "Start",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.restart",
+        "title": "Restart",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.stop",
+        "title": "Stop",
+        "category": "Pelican"
+      },
+      {
+        "command": "pelican.kill",
+        "title": "Kill",
+        "category": "Pelican"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "pelican.openFiles",
+          "when": "false"
+        },
+        {
+          "command": "pelican.openConsole",
+          "when": "false"
+        },
+        {
+          "command": "pelican.start",
+          "when": "false"
+        },
+        {
+          "command": "pelican.restart",
+          "when": "false"
+        },
+        {
+          "command": "pelican.stop",
+          "when": "false"
+        },
+        {
+          "command": "pelican.kill",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "pelican.signIn",
+          "when": "view == pelican.servers",
+          "group": "navigation@1"
+        },
+        {
+          "command": "pelican.refresh",
+          "when": "view == pelican.servers",
+          "group": "navigation@2"
+        },
+        {
+          "command": "pelican.signOut",
+          "when": "view == pelican.servers",
+          "group": "overflow"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "pelican.openFiles",
+          "when": "view == pelican.servers && viewItem == server",
+          "group": "inline@1"
+        },
+        {
+          "command": "pelican.openConsole",
+          "when": "view == pelican.servers && viewItem == server",
+          "group": "inline@2"
+        },
+        {
+          "command": "pelican.openFiles",
+          "when": "view == pelican.servers && viewItem == server",
+          "group": "1_open@1"
+        },
+        {
+          "command": "pelican.openConsole",
+          "when": "view == pelican.servers && viewItem == server",
+          "group": "1_open@2"
+        },
+        {
+          "command": "pelican.start",
+          "when": "view == pelican.servers && viewItem == server",
+          "group": "2_power@1"
+        },
+        {
+          "command": "pelican.restart",
+          "when": "view == pelican.servers && viewItem == server",
+          "group": "2_power@2"
+        },
+        {
+          "command": "pelican.stop",
+          "when": "view == pelican.servers && viewItem == server",
+          "group": "2_power@3"
+        },
+        {
+          "command": "pelican.kill",
+          "when": "view == pelican.servers && viewItem == server",
+          "group": "3_danger@1"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "esbuild src/extension.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/extension.js --external:vscode --external:bufferutil --external:utf-8-validate --minify",
+    "vscode:prepublish": "npm run typecheck && npm run build",
+    "package": "vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/vscode": "^1.90.0",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
