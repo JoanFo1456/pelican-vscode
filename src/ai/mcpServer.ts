@@ -1,6 +1,8 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { unlink } from 'node:fs/promises';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
-import { AddressInfo } from 'node:net';
+import { connect } from 'node:net';
+import { join } from 'node:path';
 import { ToolResult, TOOLS } from './tools';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -8,21 +10,44 @@ const MAX_BODY = 1024 * 1024;
 
 export interface McpOptions {
     token: string;
-    port: number;
+    path: string;
     version: string;
     call(name: string, args: unknown, signal: AbortSignal): Promise<ToolResult>;
 }
 
-export async function startMcpServer(options: McpOptions): Promise<{ port: number; close(): void }> {
+// The pipe name comes from the token, so other accounts on this computer cannot claim it in advance.
+export function pipePath(directory: string, token: string, platform = process.platform): string {
+    return platform === 'win32'
+        ? `\\\\.\\pipe\\pelican-vscode-${createHash('sha256').update(token).digest('hex').slice(0, 32)}`
+        : join(directory, 'ai.sock');
+}
+
+// Snap installs each update in a new numbered folder; "current" keeps the setup working.
+export const stableProgramPath = (path: string) => path.replace(/^(\/snap\/[^/]+)\/[^/]+\//, '$1/current/');
+
+export async function startMcpServer(options: McpOptions): Promise<{ close(): void }> {
     const server: Server = createServer((request, response) => {
-        void handle(request, response, (server.address() as AddressInfo).port, options).catch(() => reply(response, 500));
+        void handle(request, response, options).catch(() => reply(response, 500));
     });
-    await new Promise<void>((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(options.port, '127.0.0.1', () => resolve());
-    });
+    const listen = () =>
+        new Promise<void>((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(options.path, () => {
+                server.off('error', reject);
+                resolve();
+            });
+        });
+    try {
+        await listen();
+    } catch (error) {
+        // A socket file outlives a crashed window; one that nobody answers is removed.
+        if (process.platform === 'win32' || (error as { code?: string }).code !== 'EADDRINUSE' || (await answers(options.path))) {
+            throw error;
+        }
+        await unlink(options.path);
+        await listen();
+    }
     return {
-        port: (server.address() as AddressInfo).port,
         close: () => {
             server.close();
             server.closeAllConnections();
@@ -30,27 +55,14 @@ export async function startMcpServer(options: McpOptions): Promise<{ port: numbe
     };
 }
 
-// Stays below the range Windows hands out and reserves blocks of after reboots.
-const randomPort = () => 20000 + Math.floor(Math.random() * 20000);
-
-// A remembered port that is merely busy belongs to another window, so only a forbidden one is replaced.
-export async function startOnUsablePort(
-    options: McpOptions,
-    start = startMcpServer,
-): Promise<{ port: number; close(): void }> {
-    let port = options.port || randomPort();
-    for (let attempt = 1; ; attempt++) {
-        try {
-            return await start({ ...options, port });
-        } catch (error) {
-            const code = (error as { code?: string }).code;
-            const retry = code === 'EACCES' || (code === 'EADDRINUSE' && port !== options.port);
-            if (!retry || attempt === 5) {
-                throw error;
-            }
-            port = randomPort();
-        }
-    }
+function answers(path: string): Promise<boolean> {
+    return new Promise((resolve) => {
+        const socket = connect(path, () => {
+            socket.destroy();
+            resolve(true);
+        });
+        socket.on('error', () => resolve(false));
+    });
 }
 
 function reply(response: ServerResponse, status: number, body?: unknown): void {
@@ -58,11 +70,7 @@ function reply(response: ServerResponse, status: number, body?: unknown): void {
     response.end(body === undefined ? undefined : JSON.stringify(body));
 }
 
-async function handle(request: IncomingMessage, response: ServerResponse, port: number, options: McpOptions): Promise<void> {
-    // DNS rebinding: a web page reaching loopback sends an Origin or a foreign Host.
-    if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(request.headers.host ?? '') || request.headers.origin !== undefined) {
-        return reply(response, 403);
-    }
+async function handle(request: IncomingMessage, response: ServerResponse, options: McpOptions): Promise<void> {
     const given = Buffer.from(request.headers.authorization ?? '');
     const expected = Buffer.from(`Bearer ${options.token}`);
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {

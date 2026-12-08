@@ -1,12 +1,15 @@
 import { randomBytes } from 'node:crypto';
+import { chmod, copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { panelId, Panels } from '../panels';
 import { GatewayDeps } from './gateway';
-import { startMcpServer, startOnUsablePort } from './mcpServer';
-import { callTool } from './tools';
+import { pipePath, stableProgramPath, startMcpServer } from './mcpServer';
+import { callTool, TOOLS } from './tools';
 
 const ENABLED = 'pelican.ai.enabled';
-const PORT = 'pelican.ai.port';
+const OLD_PORT = 'pelican.ai.port';
 const TOKEN = 'pelican.ai.token';
 
 export function registerAiAccess(context: vscode.ExtensionContext, panels: Panels, log: vscode.LogOutputChannel): void {
@@ -15,7 +18,11 @@ export function registerAiAccess(context: vscode.ExtensionContext, panels: Panel
         api: (panel) => panels.api(panel),
         log: (message) => log.info(message),
     };
-    let server: { port: number; close(): void } | undefined;
+    let server: { close(): void } | undefined;
+    // Outside the extension's folder, so the AI tool's setup survives updates.
+    const directory = join(homedir(), '.pelican-vscode');
+    const bridge = join(directory, 'bridge.js');
+    const connection = join(directory, 'ai.json');
     let tools: vscode.Disposable[] = [];
     let starting: Promise<void> | undefined;
 
@@ -52,24 +59,26 @@ export function registerAiAccess(context: vscode.ExtensionContext, panels: Panel
         if (server || !enabled() || !token) {
             return;
         }
-        const configured = vscode.workspace.getConfiguration('pelican').get<number>('ai.port', 0);
-        const port = configured || context.globalState.get<number>(PORT, 0);
         try {
-            server = await (configured ? startMcpServer : startOnUsablePort)({
+            await mkdir(directory, { recursive: true, mode: 0o700 });
+            await chmod(directory, 0o700);
+            await copyFile(context.asAbsolutePath('bridge/bridge.js'), bridge);
+            const path = pipePath(directory, token);
+            server = await startMcpServer({
                 token,
-                port,
+                path,
                 version: String(context.extension.packageJSON.version),
                 call: (name, args, signal) => callTool(name, args, deps, signal),
             });
-            await context.globalState.update(PORT, server.port);
-            if (!configured && port && port !== server.port) {
-                void vscode.window.showWarningMessage(
-                    'Pelican: the AI server moved to a new port. For Claude Code, run "Pelican: Copy Claude Code Setup" again.',
-                );
-            }
-            log.info(`AI access: MCP server on http://127.0.0.1:${server.port}/mcp`);
+            await writeFile(connection, JSON.stringify({ path, token, tools: TOOLS }), { mode: 0o600 });
+            log.info('AI access: ready.');
         } catch (error) {
-            log.warn(`AI access: port ${port} is not available (${(error as { code?: string }).code ?? (error as Error).message}).`);
+            const code = (error as { code?: string }).code;
+            if (code === 'EADDRINUSE') {
+                log.info('AI access: another VS Code window is serving it.');
+            } else {
+                log.warn(`AI access: could not start (${code ?? (error as Error).message}).`);
+            }
         }
     };
     const start = () => (starting ??= listen().finally(() => (starting = undefined)));
@@ -115,31 +124,34 @@ export function registerAiAccess(context: vscode.ExtensionContext, panels: Panel
                 await context.secrets.store(TOKEN, randomBytes(32).toString('base64url'));
             }
             await apply();
-            void vscode.window.showInformationMessage(
-                server
-                    ? 'Pelican: AI access is on. For Claude Code, run "Pelican: Copy Claude Code Setup".'
-                    : 'Pelican: AI access is on, but the local server could not start. See the Pelican output.',
-            );
+            void vscode.window.showInformationMessage('Pelican: AI access is on. For Claude Code, run "Pelican: Copy Claude Code Setup".');
         }),
         vscode.commands.registerCommand('pelican.disableAi', async () => {
             await context.globalState.update(ENABLED, false);
             await context.secrets.delete(TOKEN);
+            await rm(connection, { force: true });
             await apply();
             void vscode.window.showInformationMessage('Pelican: AI access is off.');
         }),
         vscode.commands.registerCommand('pelican.copyClaudeSetup', async () => {
             await apply();
-            const token = await context.secrets.get(TOKEN);
-            const port = server?.port ?? context.globalState.get<number>(PORT, 0);
-            if (!enabled() || !token || !port) {
+            if (!enabled()) {
                 void vscode.window.showErrorMessage('Pelican: run "Pelican: Enable AI Access" first.');
                 return;
             }
             await vscode.env.clipboard.writeText(
-                `claude mcp add --transport http pelican http://127.0.0.1:${port}/mcp --header "Authorization: Bearer ${token}"`,
+                `claude mcp add pelican --scope user --env ELECTRON_RUN_AS_NODE=1 -- "${stableProgramPath(process.execPath)}" "${bridge}"`,
             );
-            void vscode.window.showInformationMessage('Pelican: setup command copied. It contains a secret token.');
+            void vscode.window.showInformationMessage('Pelican: setup command copied. Run it in a terminal.');
         }),
     );
     void apply();
+    if (context.globalState.get(OLD_PORT) !== undefined) {
+        void context.globalState.update(OLD_PORT, undefined);
+        if (enabled()) {
+            void vscode.window.showWarningMessage(
+                'Pelican: AI access no longer uses a port. Remove the old "pelican" entry from your AI tool, then run "Pelican: Copy Claude Code Setup".',
+            );
+        }
+    }
 }

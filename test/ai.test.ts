@@ -1,10 +1,15 @@
+import { spawn } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PelicanApi } from '../src/api';
 import { OPERATIONS, searchOperations } from '../src/ai/catalog';
 import { createGateway, GatewayDeps, MAX_REQUESTS, RawApi } from '../src/ai/gateway';
-import { startMcpServer, startOnUsablePort } from '../src/ai/mcpServer';
+import { pipePath, stableProgramPath, startMcpServer } from '../src/ai/mcpServer';
 import { LIMITS, runScript } from '../src/ai/sandbox';
 import { callTool, TOOLS } from '../src/ai/tools';
 
@@ -179,20 +184,26 @@ describe('tools', () => {
 });
 
 describe('MCP server', () => {
-    let server: { port: number; close(): void };
+    const directory = mkdtempSync(join(tmpdir(), 'pel-'));
+    const path = pipePath(directory, `tok${process.pid}`);
+    const options = { token: 'tok', path, version: '1', call: async (name: string) => ({ text: name, isError: false }) };
+    let server: { close(): void };
     beforeAll(async () => {
-        server = await startMcpServer({ token: 'tok', port: 0, version: '1', call: async (name) => ({ text: name, isError: false }) });
+        server = await startMcpServer(options);
     });
-    afterAll(() => server.close());
+    afterAll(() => {
+        server.close();
+        rmSync(directory, { recursive: true, force: true });
+    });
 
     function send(body: unknown, headers: Record<string, string> = {}, method = 'POST') {
         return new Promise<{ status: number; body: any }>((resolve, reject) => {
             const options = {
-                host: '127.0.0.1',
-                port: server.port,
+                socketPath: path,
+                agent: false,
                 path: '/mcp',
                 method,
-                headers: { Host: `127.0.0.1:${server.port}`, Authorization: 'Bearer tok', 'Content-Type': 'application/json', ...headers },
+                headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json', ...headers },
             };
             const req = httpRequest(options, (res) => {
                 let text = '';
@@ -214,32 +225,46 @@ describe('MCP server', () => {
         expect((await send({}, {}, 'GET')).status).toBe(405);
     });
 
-    it('refuses the wrong token, web pages and foreign host names', async () => {
+    it('refuses the wrong token and other content types', async () => {
         expect((await send(rpc('ping'), { Authorization: 'Bearer nope' })).status).toBe(401);
         expect((await send(rpc('ping'), { Authorization: '' })).status).toBe(401);
-        expect((await send(rpc('ping'), { Origin: 'https://evil.example' })).status).toBe(403);
-        expect((await send(rpc('ping'), { Origin: 'null' })).status).toBe(403);
-        expect((await send(rpc('ping'), { Host: `evil.example:${server.port}` })).status).toBe(403);
         expect((await send(rpc('ping'), { 'Content-Type': 'text/plain' })).status).toBe(415);
     });
-});
 
-describe('startOnUsablePort', () => {
-    const options = { token: 'tok', port: 53383, version: '1', call: async () => ({ text: '', isError: false }) };
-    const failing = (code: string) => async (o: { port: number }) => {
-        if (o.port === 53383) {
-            throw Object.assign(new Error(code), { code });
-        }
-        return { port: o.port, close: () => {} };
-    };
-
-    it('replaces a port the system forbids', async () => {
-        const server = await startOnUsablePort(options, failing('EACCES'));
-        expect(server.port).toBeGreaterThanOrEqual(20000);
-        expect(server.port).toBeLessThan(40000);
+    it.skipIf(process.platform === 'win32')('takes over the socket a crashed window left behind', async () => {
+        const stale = join(directory, 'stale.sock');
+        const crashed = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(stale)}, () => console.log('up'))`]);
+        await new Promise((resolve) => crashed.stdout.once('data', resolve));
+        const exited = new Promise((resolve) => crashed.once('exit', resolve));
+        crashed.kill('SIGKILL');
+        await exited;
+        expect(existsSync(stale)).toBe(true);
+        (await startMcpServer({ ...options, path: stale })).close();
     });
 
-    it('leaves a busy port to the window that has it', async () => {
-        await expect(startOnUsablePort(options, failing('EADDRINUSE'))).rejects.toThrow('EADDRINUSE');
+    it('keeps a Snap setup working across updates', () => {
+        expect(stableProgramPath('/snap/code/181/usr/share/code/code')).toBe('/snap/code/current/usr/share/code/code');
+        expect(stableProgramPath('/usr/share/code/code')).toBe('/usr/share/code/code');
+    });
+
+    it('leaves the pipe to the window that has it', async () => {
+        await expect(startMcpServer(options)).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    });
+
+    it('is reachable through the bridge, and says so when it is not', async () => {
+        copyFileSync(new URL('../bridge/bridge.js', import.meta.url), join(directory, 'bridge.js'));
+        const child = spawn(process.execPath, [join(directory, 'bridge.js')]);
+        const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+        const ask = async (method: string, params?: unknown) => {
+            child.stdin.write(JSON.stringify(rpc(method, params)) + '\n');
+            return JSON.parse((await lines.next()).value).result;
+        };
+        try {
+            expect((await ask('tools/call', { name: 'search' })).isError).toBe(true);
+            writeFileSync(join(directory, 'ai.json'), JSON.stringify({ path, token: 'tok' }));
+            expect((await ask('tools/call', { name: 'search' })).content[0].text).toBe('search');
+        } finally {
+            child.kill();
+        }
     });
 });

@@ -2,7 +2,7 @@
   "name": "pelican-servers",
   "displayName": "Pelican Servers (unofficial)",
   "description": "Edit Pelican Panel game server files as a VS Code workspace and use the server console in the terminal.",
-  "version": "0.8.5",
+  "version": "0.9.0",
   "publisher": "JoanFo1456",
   "license": "AGPL-3.0-or-later",
   "icon": "media/icon.png",
@@ -391,14 +391,6 @@
     "configuration": {
       "title": "Pelican",
       "properties": {
-        "pelican.ai.port": {
-          "type": "integer",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 65535,
-          "scope": "application",
-          "description": "Port of the local MCP server for AI access. 0 picks a free port once and keeps it."
-        },
         "pelican.crawlSkip": {
           "type": "array",
           "items": {
