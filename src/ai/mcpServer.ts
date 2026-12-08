@@ -30,6 +30,29 @@ export async function startMcpServer(options: McpOptions): Promise<{ port: numbe
     };
 }
 
+// Stays below the range Windows hands out and reserves blocks of after reboots.
+const randomPort = () => 20000 + Math.floor(Math.random() * 20000);
+
+// A remembered port that is merely busy belongs to another window, so only a forbidden one is replaced.
+export async function startOnUsablePort(
+    options: McpOptions,
+    start = startMcpServer,
+): Promise<{ port: number; close(): void }> {
+    let port = options.port || randomPort();
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await start({ ...options, port });
+        } catch (error) {
+            const code = (error as { code?: string }).code;
+            const retry = code === 'EACCES' || (code === 'EADDRINUSE' && port !== options.port);
+            if (!retry || attempt === 5) {
+                throw error;
+            }
+            port = randomPort();
+        }
+    }
+}
+
 function reply(response: ServerResponse, status: number, body?: unknown): void {
     response.writeHead(status, body === undefined ? {} : { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     response.end(body === undefined ? undefined : JSON.stringify(body));

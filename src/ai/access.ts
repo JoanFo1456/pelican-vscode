@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { panelId, Panels } from '../panels';
 import { GatewayDeps } from './gateway';
-import { startMcpServer } from './mcpServer';
+import { startMcpServer, startOnUsablePort } from './mcpServer';
 import { callTool } from './tools';
 
 const ENABLED = 'pelican.ai.enabled';
@@ -55,13 +55,18 @@ export function registerAiAccess(context: vscode.ExtensionContext, panels: Panel
         const configured = vscode.workspace.getConfiguration('pelican').get<number>('ai.port', 0);
         const port = configured || context.globalState.get<number>(PORT, 0);
         try {
-            server = await startMcpServer({
+            server = await (configured ? startMcpServer : startOnUsablePort)({
                 token,
                 port,
                 version: String(context.extension.packageJSON.version),
                 call: (name, args, signal) => callTool(name, args, deps, signal),
             });
             await context.globalState.update(PORT, server.port);
+            if (!configured && port && port !== server.port) {
+                void vscode.window.showWarningMessage(
+                    'Pelican: the AI server moved to a new port. For Claude Code, run "Pelican: Copy Claude Code Setup" again.',
+                );
+            }
             log.info(`AI access: MCP server on http://127.0.0.1:${server.port}/mcp`);
         } catch (error) {
             log.warn(`AI access: port ${port} is not available (${(error as { code?: string }).code ?? (error as Error).message}).`);

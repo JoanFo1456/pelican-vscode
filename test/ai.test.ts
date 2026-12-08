@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PelicanApi } from '../src/api';
 import { OPERATIONS, searchOperations } from '../src/ai/catalog';
 import { createGateway, GatewayDeps, MAX_REQUESTS, RawApi } from '../src/ai/gateway';
-import { startMcpServer } from '../src/ai/mcpServer';
+import { startMcpServer, startOnUsablePort } from '../src/ai/mcpServer';
 import { LIMITS, runScript } from '../src/ai/sandbox';
 import { callTool, TOOLS } from '../src/ai/tools';
 
@@ -221,5 +221,25 @@ describe('MCP server', () => {
         expect((await send(rpc('ping'), { Origin: 'null' })).status).toBe(403);
         expect((await send(rpc('ping'), { Host: `evil.example:${server.port}` })).status).toBe(403);
         expect((await send(rpc('ping'), { 'Content-Type': 'text/plain' })).status).toBe(415);
+    });
+});
+
+describe('startOnUsablePort', () => {
+    const options = { token: 'tok', port: 53383, version: '1', call: async () => ({ text: '', isError: false }) };
+    const failing = (code: string) => async (o: { port: number }) => {
+        if (o.port === 53383) {
+            throw Object.assign(new Error(code), { code });
+        }
+        return { port: o.port, close: () => {} };
+    };
+
+    it('replaces a port the system forbids', async () => {
+        const server = await startOnUsablePort(options, failing('EACCES'));
+        expect(server.port).toBeGreaterThanOrEqual(20000);
+        expect(server.port).toBeLessThan(40000);
+    });
+
+    it('leaves a busy port to the window that has it', async () => {
+        await expect(startOnUsablePort(options, failing('EADDRINUSE'))).rejects.toThrow('EADDRINUSE');
     });
 });
